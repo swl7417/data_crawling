@@ -5,6 +5,12 @@
 /config/local/
 /data/
 /output/
+/tmp/
+*.local.ini
+*.key
+*.pem
+*.p12
+*.pfx
 *.sqlite
 *.sqlite-*
 *.sqlite3
