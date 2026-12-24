@@ -1,0 +1,120 @@
+# Personal Data Intelligence System
+
+개인 PC에서 주거 데이터를 수집하고 원본과 출처를 보존한 뒤 Python으로 검증·평가하는 프로젝트다. **Phase 1**에서 LH·마이홈·iH의 수집, 원본 재생, SQLite 이력과 일일 보고를 검증했다. **Phase 2 실험**은 공고문 PDF의 로컬 보관과 추출을 다룬다.
+
+## 로컬 실행
+
+기존 Python 3.10 이상에서 프로젝트 루트의 스크립트만 실행하면 된다. Linux에서는 `python3`를 사용한다.
+
+```powershell
+python run_collection.py
+```
+
+[수집 설정](config/collection.ini)에서 다음 세 항목을 주로 변경한다.
+
+| 설정 | 기본값과 의미 |
+|---|---|
+| `[collection] regions` | `서울, 경기, 인천`. 지정한 시·도 전역의 공고를 조회한다. 한 곳만 조회하려면 예를 들어 `경기`를 입력한다. |
+| `[period] mode`, `lookback_days` | `rolling`, `45`. 한국 시간 기준 오늘을 포함한 최근 45일이다. 날짜를 직접 지정하려면 `mode = fixed`로 바꾸고 `start_date`, `end_date`를 입력한다. |
+| `[report] priority_cities` | `부천시, 광명시`. 왼쪽부터 결과에서 우선 표시한다. 수집 지역은 `regions`가 정한다. |
+
+같은 파일에서 LH 공고 유형, iH 분류와 페이지 한도도 설정할 수 있다. 마이홈은 해당 월의 전체 응답을 DB에 저장하며, 우선 지역 목록에는 지정한 게시일 범위의 공고를 표시한다. 키와 엔드포인트는 기존 `config/local/apis.ini`에서 읽는다.
+
+경기를 조회하면 기본 소스 `gmuc`가 경기지방중소벤처기업청 게시판의 광명도시공사 재게시 PDF를 찾아 같은 실행에서 보관·추출한다. 검색 기간에는 재게시처의 게시일을 사용하고 보관 폴더에는 PDF의 모집공고일을 사용한다. `sources = gmuc`, `regions = 경기`로 이 경로만 조회할 수 있다. 수집 범위는 이 게시판에 재게시된 광명도시공사 입주자 모집공고 첨부이며, 각 실행에서 robots.txt를 확인한다. [공식 게시판](https://www.mss.go.kr/site/gyeonggi/ex/bbs/List.do?cbIdx=323)
+
+기본 소스 `gh`는 경기 선택 시 GH 임대주택·매입임대 목록을 확인하고, `sh_portal`은 서울 선택 시 서울주거포털의 SH 모집 목록을 확인한다. 모집공고와 목록 원본을 저장하고 저장된 마이홈에 대응 항목이 없는 공고를 표시한다. GH는 확인된 공개 공고문 PDF를 보관하고, 서울주거포털은 SH 원문 링크를 제공한다. [GH 공식 목록](https://apply.gh.or.kr/sb/sr/sr7150/selectPbancRentHouseList.do) · [서울주거포털 SH 목록](https://housing.seoul.go.kr/site/main/sh/publicLease/list?supplyType=publicLease)
+
+기본 소스 `applyhome`은 청약홈 공공지원 민간임대 목록을 읽고 설정에 지정된 수도권 지역과 공고일 범위를 적용한다. 기본 실행에는 HUG 든든전세 분기 공개분(`hug_api`)과 SH 공고홍보 연간 공개분(`sh_api`)도 포함된다. HUG 분기 공개분은 원본 행을 빠짐없이 보관하고 SH 공고홍보 공개분은 서울 선택 시 주거 모집 관련 제목을 조회 기간으로 추린다. [청약홈](https://www.data.go.kr/data/15098547/openapi.do) · [HUG 공개분](https://www.data.go.kr/data/15139525/fileData.do) · [SH 공개분](https://www.data.go.kr/data/15170548/fileData.do)
+
+터미널에는 소스별 실행 ID·결과, 저장 위치와 부천·광명 우선 공고 후보가 표시된다. 일부 조회가 실패해도 다른 조회는 진행한다. API 조회 후에는 아래 방법으로 넣어둔 PDF를 한꺼번에 처리한다. 조회 범위만 확인하려면 `python run_collection.py --dry-run`, 다른 설정을 쓰려면 `python run_collection.py --config <path>`를 실행한다. 상대 경로는 프로젝트 루트를 기준으로 해석한다.
+
+## 우선 지역 공고 일일 요약
+
+기본 실행이 끝나면 `data/reports/YYYY-MM-DD_공고요약.md`를 작성한다. 이미 저장된 자료로 요약만 다시 만들려면 `python run_collection.py --report`를 실행한다. API 키나 네트워크 없이 실행할 수 있다. `[report] priority_cities`에 있는 지역을 먼저 보여주고, `[collection] regions`에 지정된 나머지 지역의 공고를 시·도별로 보여준다. 여러 지역에 걸친 공고는 한 번 표시한다. 게시일 범위 밖의 보관 PDF에는 별도 제목을 붙인다.
+
+우선 지역 공고와 별도로 검토한 공고의 요약 JSON에는 입주 예정일, 소득·자산 기준, 혼인 증빙 기한, 미혼 공동거주, 두 사람 전입 여부를 `housing_facts`에 담는다. 원문 대조 결과를 `data/pdf_reviewed_facts.json`에 보관하며 동일한 SHA-256의 PDF에만 적용한다. 근거는 공식 게시글과 PDF 뷰어 기준 쪽수로 확인할 수 있다. 정정 전 자료는 `pre_correction_reference`로 표시한다. `unconfirmed` 항목에 연결된 `pdf_context`는 관련 문구가 있는 쪽을 가리킨다. 새로운 PDF는 대조 기록이 추가될 때까지 해당 필드를 미확인으로 둔다.
+
+공식 웹 게시글의 검토 기록은 `data/official_notice_reviews.json`에 보관한다. 수집처, 공고 ID, 공식 URL이 일치하면 일일 요약 JSON에 `official_notice_review`로 포함한다.
+
+광명소하 행복주택, GH 소하동 청년 매입임대, 서울수서 A2BL 행복주택의 `supply_types`에는 신청 유형별 접수 일정, 기본 보증금·월세, 자격 요건을 공식 링크와 PDF 뷰어 쪽수와 함께 담는다. 유형 연결 기록은 `data/pdf_reviewed_supply_types.json`에 보관한다. 현재 공고의 공식 URL과 PDF SHA-256이 모두 일치할 때 적용한다. 계약 때 안내되는 금액은 `unconfirmed`로 표시하고, 공고에 있는 산정 기준은 `rent.rule`에서 확인할 수 있다.
+
+### 공급유형 조회
+
+```powershell
+python run_collection.py --query 광명 청년 --rank 2 --from 2026-12-10 --to 2026-12-11
+```
+
+최신 일일 요약을 읽고 일치하는 공급유형을 JSON으로 터미널에 출력한다. `--summary`에 이전 요약 경로를 지정할 수 있다. `--rank`를 생략하면 순위 조건 없이 조회한다. `--from`, `--to`는 양 끝 날짜를 포함하며 신청 가능 기간과 겹치는 유형을 조회한다. 날짜 조건을 생략하면 해당 요약에 포함된 모든 접수 기간이 대상이다. 기간이 겹치는지 확인할 수 없는 후보는 `unconfirmed_dates`에 표시하며 임대료와 자격 항목의 미확인 상태 및 원문 근거를 그대로 전달한다. 요약 JSON에 공급유형이 구조화된 공고를 조회한다.
+
+같은 이름의 `.json` 파일에 공고와 공급 조건을 저장한다. 금액은 원 단위 정수이며, 미확인 값은 `null`과 확인 상태로 표현한다. `pre_correction_pdfs`는 정정 전 참고 자료, `unconfirmed_version_pdfs`는 버전 확인이 필요한 자료다. PDF 경로는 보고서 폴더 기준 상대 경로이고 `pdf_page`는 PDF 뷰어 기준 쪽수다. `priority_week`는 한국 시간 기준 월~일에 접수 일정이 겹치는 우선 지역 공고와 일정 확인이 필요한 공고의 공식 링크를 제공한다.
+
+마감일, 기본 보증금·월세, 공급대상과 공식 게시글을 표시한다. PDF 추출값 옆에는 PDF 뷰어에서 해당 쪽을 여는 링크를 붙인다. 정정 전 PDF는 정정본 확보 전까지 참고 자료로 표시한다. 로컬에 PDF가 없으면 API 날짜와 제공된 임대조건을 출처 링크와 함께 표시하고 나머지 항목은 확인 대상으로 남긴다.
+
+## 공고문 PDF 보관과 추출
+
+받은 PDF를 모두 `data/inbox`에 넣고 프로젝트 폴더에서 `python run_collection.py`를 실행한다. **PDF만 처리**하려면 `python run_collection.py --inbox`를 실행한다. 이 모드는 API 호출 없이 기존 DB에서 공고를 찾는다. PDF를 가져올 폴더는 [수집 설정](config/collection.ini)의 `[paths] inbox_dir`로 바꿀 수 있다.
+
+파일명과 첫 페이지의 제목·게시일을 저장된 공고와 비교한다. 한 공고를 찾으면 자동으로 연결하고 보관하며, 이미 처리한 파일은 재사용한다. 공고를 특정하기 어려운 파일은 `확인 대기` 사유와 함께 표시한다. inbox에 넣은 파일은 그대로 유지한다. 새 PDF를 읽고 추출하려면 PyMuPDF가 필요하다.
+
+### 확인 대기 PDF 등록
+
+터미널에서 `python run_collection.py --inbox`를 실행한다. 확인 대기 파일에 `y`를 입력하면 독립 공고문으로 등록할 수 있다. 공식 공고를 보고 공고명, 기관, 지역, 게시일을 입력한다. 공식 게시글 주소도 함께 보관할 수 있다. 대괄호에 표시된 값은 Enter로 사용하고, 등록 여부를 묻는 첫 질문에서 Enter를 누르면 해당 파일을 건너뛴다.
+
+등록된 PDF는 파일명이 달라져도 내용이 같으면 기존 보관본을 재사용한다. 기본 수집과 입력을 받지 않는 실행에서는 확인 대기 사유를 표시하고 다음 파일로 넘어간다.
+
+원본은 `data/공고문/시도/시군구/연도/월/공고명/01_원본`, 검토 요약과 JSON은 같은 공고 폴더의 `02_추출`에 저장한다. 같은 바이트는 SHA-256으로 재사용하고 서로 다른 내용은 각각 보관한다. 검토 요약에서는 PDF 쪽 번호를 따라 원문을 대조할 수 있다.
+
+### 공고를 직접 지정하거나 웹에서 받기
+
+확인 대기 파일은 공고 ID와 지역을 직접 지정할 수 있다. 웹 모드는 게시글과 파일 호스트의 robots.txt를 확인하고 공개 직접 링크에서 PDF를 가져온다. [GH 안양냉천 공고](https://apply.gh.or.kr/sb/sr/sr7150/selectPbancDetailView.do?pbancKndCd=01&pbancNo=844)
+
+```powershell
+python run_collection.py --pdf 'data/inbox/붙임_부천시행복주택예비자모집공고(20261207).pdf' --notice-id '03:2015122300021172' --city 부천시
+python run_collection.py --web-pdf 'https://apply.gh.or.kr/sb/sr/sr7150/selectPbancDetailView.do?pbancKndCd=01&pbancNo=844' --source gh --region 경기도 --city 안양시 --posted 2026-11-25 --title '안양냉천 경기행복주택 입주자 모집 공고'
+```
+
+## 개별 명령
+
+HUG 공개 파일 가져오기, 저장된 파일 재생, 특정 날짜 전체 실행 조회는 기존 개별 명령을 사용한다.
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m pdis import --source hug --file data/inbox/hug_20260930.csv
+python -m pdis replay --run 1
+python -m pdis report --date 2026-12-07
+python -m unittest discover -s tests -v
+```
+
+클린 체크아웃에서 실행할 때는 [공식 HUG 파일](https://www.data.go.kr/data/15139525/fileData.do)을 직접 내려받고 `--file`에 실제 경로를 넣는다. `replay`에는 가져오기 결과에 표시된 `id`를 넣는다. Linux에서는 `export PYTHONPATH=src` 이후 같은 명령을 `python3`로 실행한다. `--data-dir`를 명령 앞에 지정하면 별도 저장소를 사용할 수 있다.
+
+## 공식 API 시험
+
+청약홈·HUG·SH는 공공데이터포털에서 해당 서비스의 활용신청을 한 뒤 `config/local/apis.ini`의 `[applyhome]`, `[hug_api]`, `[sh_api]`에 승인된 `service_key`를 입력한다. 키가 비어 있으면 해당 소스에는 `인증 대기`가 표시된다. HUG와 SH의 기본 주소는 현재 확인한 공개분을 가리키며, 새 공개분을 가져올 때는 해당 데이터 명세의 HTTPS 작업 주소로 업데이트한다.
+
+프로젝트 루트 기준 `config/local/apis.ini`에 `[lh]`, `[myhome]`, `[ih]` 섹션이 있다. 공식 `endpoint`는 기본값으로 채워져 있다. 승인된 API의 `service_key =` 뒤에 발급값을 따옴표 없이 입력한다. 포털의 Decoding 키와 URL 인코딩 키를 둘 다 사용할 수 있다. 엔드포인트를 수정할 때는 인증키와 쿼리가 없는 HTTPS 호출 주소를 입력한다.
+
+설정 파일은 Git에서 제외한다. 새 체크아웃에는 [예제 설정](config/apis.example.ini)을 `config/local/apis.ini`로 복사한다. 다른 파일을 쓰려면 `collect --api-config <path>`를 지정한다. 기본 공식 주소를 사용하는 경우 키 칸이 비어 있으면 기존 환경변수(`PDIS_LH_SERVICE_KEY`, `PDIS_MYHOME_SERVICE_KEY`, `PDIS_IH_SERVICE_KEY`)도 지원한다. 엔드포인트를 바꾸면 해당 섹션에 키를 함께 넣는다. [API 신청 경로](docs/DATA_SOURCES.md#인증키-신청-경로)
+
+```powershell
+python -m pdis collect --source lh --start 2026-12-01 --end 2026-12-07 --region 41 --type 06
+python -m pdis collect --source myhome --start 2026-12-01 --end 2026-12-31 --region 28
+python -m pdis collect --source ih --start 2026-12-01 --end 2026-12-07
+```
+
+마이홈은 일자 입력을 해당 월 범위로 변환한다. LH는 게시일 범위를 `PAN_ST_DT`와 `PAN_ED_DT`로 전달하고 응답에서 적용 범위를 확인한다. iH는 분양을 포함한 게시분류를 보존한다. 기본 조회는 페이지당 10건, 최대 10페이지다. `--page-size`와 `--max-pages`를 승인 한도와 조회 범위에 맞춰 조정한다. 페이지 예산에 도달한 실행은 부분 실패로 남고 기존 공고 버전을 갱신하지 않는다. 종료 코드는 정상/정상 0건 `0`, 실패 `1`, 부분 `2`, 키보드 중단 `130`이다.
+
+## 확인 결과
+
+- PC 환경과 점검 범위는 [진행 기록](docs/PROGRESS.md)에 정리했다.
+- [데이터 소스 조사](docs/DATA_SOURCES.md)에 공공임대 8곳, 민간 플랫폼 6곳, 실거래가와 K-apt의 접근 근거, 수집 경로 및 실측을 기록했다.
+- [Phase 1 진행 조건](docs/ROADMAP.md)과 [실행 기록](docs/PROGRESS.md)에 검증 범위와 인수 대기 항목을 기록했다.
+
+## 설계 문서
+
+- [요구사항](docs/SRS.md)
+- [아키텍처와 디렉터리](docs/ARCHITECTURE.md)
+- [데이터베이스 스키마](docs/DATABASE_SCHEMA.md)
+- [테스트 계획](docs/TEST_PLAN.md)
+- [기술 의사결정](docs/DECISIONS.md)
+- [미해결 항목](docs/KNOWN_ISSUES.md)
+- [작업 지침](AGENTS.md)

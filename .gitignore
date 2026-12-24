@@ -1,0 +1,23 @@
+# Local secrets, user profiles and collected data
+.env
+.env.*
+!.env.example
+/config/local/
+/data/
+/output/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+
+# Python tooling
+.venv/
+__pycache__/
+.pytest_cache/
+.coverage
+*.py[cod]
+*.egg-info/
+/build/
+/dist/
