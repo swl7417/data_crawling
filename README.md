@@ -16,7 +16,7 @@ python run_collection.py
 |---|---|
 | `[collection] regions` | `서울, 경기, 인천`. 지정한 시·도 전역의 공고를 조회한다. 한 곳만 조회하려면 예를 들어 `경기`를 입력한다. |
 | `[period] mode`, `lookback_days` | `rolling`, `45`. 한국 시간 기준 오늘을 포함한 최근 45일이다. 날짜를 직접 지정하려면 `mode = fixed`로 바꾸고 `start_date`, `end_date`를 입력한다. |
-| `[report] priority_cities` | `부천시, 광명시`. 왼쪽부터 결과에서 우선 표시한다. 수집 지역은 `regions`가 정한다. |
+| `[report] priority_cities` | `서울, 경기, 인천`. 왼쪽부터 결과에 먼저 표시한다. `광명시`처럼 시·군·구를 앞에 적으면 그 지역을 따로 모아 먼저 보여준다. 수집 지역은 `regions`가 정한다. |
 
 같은 파일에서 LH 공고 유형, iH 분류와 페이지 한도도 설정할 수 있다. 마이홈은 해당 월의 전체 응답을 DB에 저장하며, 우선 지역 목록에는 지정한 게시일 범위의 공고를 표시한다. 키와 엔드포인트는 기존 `config/local/apis.ini`에서 읽는다.
 
@@ -26,11 +26,11 @@ python run_collection.py
 
 기본 소스 `applyhome`은 청약홈 공공지원 민간임대 목록을 읽고 설정에 지정된 수도권 지역과 공고일 범위를 적용한다. 기본 실행에는 HUG 든든전세 분기 공개분(`hug_api`)과 SH 공고홍보 연간 공개분(`sh_api`)도 포함된다. HUG 분기 공개분은 원본 행을 빠짐없이 보관하고 SH 공고홍보 공개분은 서울 선택 시 주거 모집 관련 제목을 조회 기간으로 추린다. [청약홈](https://www.data.go.kr/data/15098547/openapi.do) · [HUG 공개분](https://www.data.go.kr/data/15139525/fileData.do) · [SH 공개분](https://www.data.go.kr/data/15170548/fileData.do)
 
-터미널에는 소스별 실행 ID·결과, 저장 위치와 부천·광명 우선 공고 후보가 표시된다. 일부 조회가 실패해도 다른 조회는 진행한다. API 조회 후에는 아래 방법으로 넣어둔 PDF를 한꺼번에 처리한다. 조회 범위만 확인하려면 `python run_collection.py --dry-run`, 다른 설정을 쓰려면 `python run_collection.py --config <path>`를 실행한다. 상대 경로는 프로젝트 루트를 기준으로 해석한다.
+터미널에는 소스별 실행 ID·결과, 저장 위치와 서울·경기·인천 공고 후보가 표시된다. 일부 조회가 실패해도 다른 조회는 진행한다. API 조회 후에는 아래 방법으로 넣어둔 PDF를 한꺼번에 처리한다. 조회 범위만 확인하려면 `python run_collection.py --dry-run`, 다른 설정을 쓰려면 `python run_collection.py --config <path>`를 실행한다. 상대 경로는 프로젝트 루트를 기준으로 해석한다.
 
-## 우선 지역 공고 일일 요약
+## 수도권 공고 일일 요약
 
-기본 실행이 끝나면 `data/reports/YYYY-MM-DD_공고요약.md`를 작성한다. 이미 저장된 자료로 요약만 다시 만들려면 `python run_collection.py --report`를 실행한다. API 키나 네트워크 없이 실행할 수 있다. `[report] priority_cities`에 있는 지역을 먼저 보여주고, `[collection] regions`에 지정된 나머지 지역의 공고를 시·도별로 보여준다. 여러 지역에 걸친 공고는 한 번 표시한다. 게시일 범위 밖의 보관 PDF에는 별도 제목을 붙인다.
+기본 실행이 끝나면 `data/reports/YYYY-MM-DD_공고요약.md`를 작성한다. 이미 저장된 자료로 요약만 다시 만들려면 `python run_collection.py --report`를 실행한다. API 키나 네트워크 없이 실행할 수 있다. `[collection] regions`에 지정된 지역의 공고를 `[report] priority_cities` 순서에 따라 시·도별로 보여준다. 요약 JSON의 `cities`에는 공고에서 확인한 시·군·구를 담으며, 확인하지 못하면 비워 둔다. 여러 지역에 걸친 공고는 한 번 표시한다. 게시일 범위 밖의 보관 PDF에는 별도 제목을 붙인다.
 
 우선 지역 공고와 별도로 검토한 공고의 요약 JSON에는 입주 예정일, 소득·자산 기준, 혼인 증빙 기한, 미혼 공동거주, 두 사람 전입 여부를 `housing_facts`에 담는다. 원문 대조 결과를 `data/pdf_reviewed_facts.json`에 보관하며 동일한 SHA-256의 PDF에만 적용한다. 근거는 공식 게시글과 PDF 뷰어 기준 쪽수로 확인할 수 있다. 정정 전 자료는 `pre_correction_reference`로 표시한다. `unconfirmed` 항목에 연결된 `pdf_context`는 관련 문구가 있는 쪽을 가리킨다. 새로운 PDF는 대조 기록이 추가될 때까지 해당 필드를 미확인으로 둔다.
 
@@ -49,6 +49,30 @@ python run_collection.py --query 광명 청년 --rank 2 --from 2026-12-10 --to 2
 같은 이름의 `.json` 파일에 공고와 공급 조건을 저장한다. 금액은 원 단위 정수이며, 미확인 값은 `null`과 확인 상태로 표현한다. `pre_correction_pdfs`는 정정 전 참고 자료, `unconfirmed_version_pdfs`는 버전 확인이 필요한 자료다. PDF 경로는 보고서 폴더 기준 상대 경로이고 `pdf_page`는 PDF 뷰어 기준 쪽수다. `priority_week`는 한국 시간 기준 월~일에 접수 일정이 겹치는 우선 지역 공고와 일정 확인이 필요한 공고의 공식 링크를 제공한다.
 
 마감일, 기본 보증금·월세, 공급대상과 공식 게시글을 표시한다. PDF 추출값 옆에는 PDF 뷰어에서 해당 쪽을 여는 링크를 붙인다. 정정 전 PDF는 정정본 확보 전까지 참고 자료로 표시한다. 로컬에 PDF가 없으면 API 날짜와 제공된 임대조건을 출처 링크와 함께 표시하고 나머지 항목은 확인 대상으로 남긴다.
+
+### 로컬 LLM 입력 준비
+
+```powershell
+python run_collection.py --llm-context 광명 청년 --rank 2 --from 2026-12-10 --to 2026-12-11
+```
+
+`--llm-context`는 `--query`와 같은 필터와 요약을 사용해 공급유형별 LLM 입력 JSON을 출력한다. 인용 ID는 해당 출력 안에서 접수 일정, 임대조건, 자격 기준을 공식 링크와 PDF 뷰어 쪽수에 연결한다. 일정 미확인 후보는 따로 표시하고, 미확인·정정 전·버전 미확인 값은 `null`로 전달한다. 자격 항목의 적용 대상(`scope`)과 조건·예외 메모(`note`)를 함께 담고, 전달하지 못한 값의 메모는 뺀다. `application_status`는 요약 기준일(`summary_date`)의 날짜로 계산한 접수 상태다. `upcoming`, `open`, `closes_on_summary_date`, `closed`, `unconfirmed` 중 하나이며 날짜 조건 없이 조회하면 `date_match`는 `no_date_filter`다. JSON에 로컬 파일 경로를 담지 않는다. 이 명령은 기존 요약을 읽는 오프라인 단계이며 모델 호출은 별도 연동이 필요하다.
+
+### 모델 응답 검증
+
+```powershell
+python run_collection.py --check-llm-response data/tmp/context.json data/tmp/response.json
+```
+
+첫 파일은 `--llm-context`의 출력이고, 둘째 파일은 그 안의 `response_format`에 맞춘 모델 응답이다. 문장마다 공급유형 하나(`group_id`), 확정 여부(`state`), 문장(`text`), 인용 ID(`citations`)를 적는다. 다음 문제가 하나라도 있으면 `rejected`와 종료 코드 1을 반환하고 `errors`에 문장 번호와 이유를 표시한다.
+
+- 인용이 없거나 입력에 없는 인용을 썼다.
+- 한 문장에 다른 공급유형을 섞었다.
+- 미확인 항목을 확정했거나, 미확인 문장에 미확인이라고 쓰지 않았다.
+- 인용한 항목에 없는 숫자를 썼다. `1억 5,000만 원`과 `150,000,000원`은 같은 값으로 읽는다.
+- 접수 중이 아닌 공고를 접수 중이라고 했거나, 자격 충족·적합 여부를 판정했다.
+
+통과한 문장에는 공식 링크와 PDF 쪽수를 붙인다. 이 검사는 문장의 뜻까지 확인하지 않는다. 보증금과 월세를 서로 바꿔 쓴 것처럼 같은 인용 안의 값을 잘못 설명한 문장은 통과할 수 있으므로 `review`는 항상 `needs_human_review`다.
 
 ## 공고문 PDF 보관과 추출
 

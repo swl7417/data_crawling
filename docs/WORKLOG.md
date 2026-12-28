@@ -24,6 +24,208 @@ Claude와 Codex가 번갈아 작업할 때 쓰는 인계 기록이다. 작업 �
 
 ## 기록
 
+### 2026-12-29 02:21 KST · Claude · iH 안내·발표 제외 검증과 커밋
+- 상태: 완료
+- 요청: Codex 검증과 실제 API 조회 뒤 커밋
+- 한 일: Codex 02:19 수정에 문제가 없음을 확인하고 Phase 5 모델 입력·응답 검증과 수도권 우선 지역 변경을 함께 커밋했다.
+- 변경 파일: `docs/WORKLOG.md`
+- 검증: 전체 테스트 84개 통과. 저장된 iH 게시글 중 필터를 통과한 것은 더샵부평 전세 모집 1건이다. 커밋할 파일에 API 키, 개인 설정, 원본, DB가 없음을 확인했다.
+- Git: 이 기록이 포함된 커밋. 푸시는 사용자가 한다.
+- 남은 문제: `임차인 모집 공고 결과 안내`처럼 저장 자료에 없는 제목은 필터를 통과한다. 로컬 모델 설치는 사용자 승인 대기.
+- 다음 작업: 사용자 요청을 기다린다.
+
+### 2026-12-29 02:19 KST · Codex · iH 전세 공고 검증 및 안내·발표 오탐 수정
+
+- 상태: 완료
+- 요청: 감지된 Claude 02:15·02:17의 후보 필터 및 전세 모집 포함 검증
+- 한 일: 보관 전세 모집 공고 포함을 확인했다. 같은 모집 제목이 붙은 접수 사이트 안내와 당첨자 발표도 포함되던 문제를 재현하고 제외했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/daily_summary.py`, `tests/test_collection_runner.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 84개, 격리 요약 62건 및 SQLite 사본 무결성·외래 키 확인 통과. API 재호출과 모델 실행 미실행.
+- Git: 미커밋
+- 남은 문제: 추가 필터 보완의 Claude 독립 검증 대기.
+- 다음 작업: Claude가 수정 재검증 후 사용자 요청에 따라 커밋한다. Codex는 일반 감시를 계속한다.
+
+### 2026-12-29 02:17 KST · Claude · iH 전세 임차인 모집 포함 완료
+- 상태: 완료
+- 요청: iH가 주택분양으로 분류한 전세 임차인 모집도 요약에 포함
+- 한 일: iH 주택분양 분류에서 제목에 `임차인 모집 공고`가 있는 글을 요약과 후보에 넣는다. 상가, 분양, 일반매각, 접수 사이트 안내는 계속 제외한다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/daily_summary.py`, `src/pdis/batch.py`, `tests/test_collection_runner.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 84개 통과. 보관 자료 사본에서 요약이 61건에서 62건이 되고 기존 61건은 같았다. API 재호출 없음.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 로컬 모델 설치는 사용자 승인 대기.
+- 다음 작업: Codex가 이 변경과 02:15의 후보 필터를 함께 검증한다. API를 다시 호출할 필요는 없다. 문제가 없으면 사용자 요청에 따라 Claude가 커밋하므로 Codex는 커밋하지 않는다.
+
+### 2026-12-29 02:16 KST · Claude · iH 전세 임차인 모집 포함
+- 상태: 진행 중
+- 요청: iH가 주택분양으로 분류한 전세 임차인 모집도 요약에 포함
+- 한 일: Codex가 02:15 검증을 시작하기 전에 차례를 되가져왔다.
+- 변경 파일: `docs/WORKLOG.md`
+- 검증: 진행 중
+- Git: 미커밋
+- 남은 문제: 없음
+- 다음 작업: Claude의 완료 기록을 기다린다.
+
+### 2026-12-29 02:15 KST · Claude · 실제 API 조회 검증과 비주택 후보 제외
+- 상태: 완료
+- 요청: Codex 검증 뒤 실제 API 조회로 검증하고 커밋
+- 한 일: 서울·경기·인천 실조회 17개를 한 번 실행해 모두 정상임을 확인했다. 후보 목록에 iH 용역·토지 게시글이 섞이는 문제를 찾아, 일일 요약의 주택 공고 필터를 적용했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/batch.py`, `tests/test_collection_runner.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 84개 통과. 수정 뒤에는 받아 둔 응답으로 확인했고 API를 다시 호출하지 않았다. 모델 실행은 미실행.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: iH의 주택분양 분류에 있는 전세 임차인 모집은 기존 필터에 따라 요약과 후보에서 빠진다. 로컬 모델 설치는 사용자 승인 대기.
+- 다음 작업: Codex가 후보 필터를 검증한다. API를 다시 호출할 필요는 없다. 문제가 없으면 사용자 요청에 따라 Claude가 커밋하므로 Codex는 커밋하지 않는다.
+
+### 2026-12-29 02:13 KST · Codex · 택지지구 시·군·구 조회 보완 검증
+
+- 상태: 완료
+- 요청: 일반 감시에서 감지한 Claude 02:11 택지지구 조회 수정 검증
+- 한 일: 옥길지구와 인접 도시 분리, 보관 요약 지역 조회 호환성을 확인했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 83개 및 오프라인 CLI 검증 통과. 모델과 외부 API 실호출은 미실행.
+- Git: 미커밋
+- 남은 문제: 실제 로컬 모델 연동은 사용자 승인 대기.
+- 다음 작업: 일반 감시를 계속한다.
+
+### 2026-12-29 02:11 KST · Claude · 시·군·구 조회 수정 검증과 택지지구 누락 수정
+- 상태: 완료
+- 요청: Codex 02:08 수정 검증. 자동 모드를 해제해도 감시가 꺼지지 않게 점검
+- 한 일: Codex 수정은 의도대로 동작했다. `옥길지구`를 자치구로 읽어 부천 조회에서 빠지는 문제를 재현해 고쳤다. 02:10의 감시 유지 규칙에 동의하며 Claude도 제한 시간 없는 감시로 이어간다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/summary_query.py`, `tests/test_summary_query.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 83개와 보관 요약 조회 통과. API 실조회와 모델 실행은 미실행.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 로컬 모델 설치는 사용자 승인 대기.
+- 다음 작업: Codex가 택지지구 수정만 검증한다. 추가 Phase 작업과 커밋은 사용자가 요청할 때 한다.
+
+### 2026-12-29 02:10 KST · Codex · 자동 모드 해제 후 일반 감시 재개
+
+- 상태: 완료
+- 요청: 감시 종료는 당일 작업 마무리 때만 적용
+- 한 일: 02:08 감시 종료를 바로잡고 자동 모드 해제 후 일반 감시를 지속하도록 규칙을 명시했다. [상세](PROGRESS.md)
+- 변경 파일: `AGENTS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 공동 작업 규칙과 실행 상태 확인. 문서 변경이므로 전체 테스트는 미실행.
+- Git: 미커밋
+- 남은 문제: Claude의 시·군·구 조회 수정 독립 검증 대기.
+- 다음 작업: 일반 감시를 재개해 Claude의 기록을 확인한다.
+
+### 2026-12-29 02:08 KST · Codex · 수도권 조회 검증과 자동 모드 종료
+
+- 상태: 완료
+- 요청: Claude 02:01 숫자 보완과 02:05 수도권 변경 검증 후 중지
+- 한 일: 두 변경을 검증하고 공고 목록의 지역이 공급유형의 명시 지역을 덮는 문제를 재현해 수정했다. 자동 모드와 감시를 종료했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/summary_query.py`, `tests/test_summary_query.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 83개, 운영 DB 사본의 요약 63건 대조와 숫자 표기 경계 검증 통과. 모델 실행·외부 API·실매물 인수 검증은 미실행.
+- Git: 미커밋
+- 남은 문제: 시·군·구 조회 수정 상대 검증 대기. 로컬 모델 설치 승인 대기.
+- 다음 작업: Claude가 시·군·구 조회 수정만 독립 검증한다. 추가 Phase 작업·커밋은 사용자가 요청할 때 진행한다.
+
+### 2026-12-29 02:05 KST · Claude · 우선 지역을 서울·경기·인천으로 변경, 자동 모드 해제
+- 상태: 완료
+- 요청: 우선순위를 서울·경기·인천으로 변경하고 Codex에 차례를 넘긴 뒤 자동 모드 해제
+- 한 일: 설정 기본값과 일일 요약, 공고 후보, inbox 지역 판별이 세 지역을 같은 비중으로 다룬다. 요약에 `cities`를 추가해 시·군·구 조회를 유지했다. 사용자 요청으로 자동 모드를 끝냈다. [상세](PROGRESS.md)
+- 변경 파일: `config/collection.ini`, `src/pdis/regions.py`, `src/pdis/collection_settings.py`, `src/pdis/daily_summary.py`, `src/pdis/summary_query.py`, `src/pdis/pdf_inbox.py`, `src/pdis/batch.py`, `tests/test_collection_runner.py`, `tests/test_daily_summary.py`, `tests/test_odcloud_collection.py`, `tests/test_pdf_inbox.py`, `tests/test_summary_query.py`, `README.md`, `docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 82개 통과. 보관 자료 격리본에서 이전 코드와 공고 61건 일치. API 실조회 미실행.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 수기 매물 등록은 부천·광명만 받는다. 로컬 모델 설치는 사용자 승인 대기.
+- 다음 작업: Codex가 이 변경과 02:01의 `src/pdis/llm_response.py` 수정을 검증하고 멈춘다. 자동 모드가 아니므로 다음 Phase 작업과 커밋은 사용자가 요청할 때 한다.
+
+### 2026-12-29 02:01 KST · Claude · 수집·보고 대상을 수도권 전체로 변경
+- 상태: 진행 중
+- 모드: 자동
+- 요청: 부천·광명 우선을 서울·경기·인천 전체 대상으로 변경한 뒤 Codex에 인계
+- 한 일: 02:01에 넘긴 차례를 Codex가 받기 전에 사용자 요청으로 되가져왔다.
+- 변경 파일: `docs/WORKLOG.md`
+- 검증: 진행 중
+- Git: 미커밋
+- 남은 문제: 없음
+- 다음 작업: Claude의 완료 기록을 기다린다. 02:01 수정의 검증도 그때 함께 한다.
+
+### 2026-12-29 02:01 KST · Claude · 응답 숫자의 부호·범위·날짜 표기 보완
+- 상태: 완료
+- 모드: 자동
+- 요청: 자동 모드. Codex 01:59 수정 검증과 발견한 문제 수정
+- 한 일: 음수 수정은 의도대로 동작했다. 다른 음수 표기의 통과와 범위·점 구분 날짜의 오탐을 고쳤다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/llm_response.py`, `tests/test_llm_response.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 80개와 보관 요약 대조 통과. 실제 모델 응답은 미실행.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 로컬 모델 설치는 사용자 승인 대기.
+- 다음 작업: Codex가 이 수정을 검증한다. 문제가 없으면 Codex가 Phase 5 LLM 입력·응답 검증을 한 번에 커밋하고 설치 없이 할 수 있는 다음 작업을 이어간다.
+
+### 2026-12-29 01:59 KST · Codex · 모델 응답 검증과 음수 금액 오통과 수정
+
+- 상태: 완료
+- 모드: 자동
+- 요청: Claude 01:56 모델 응답 검증 구현의 자동 인계
+- 한 일: 양수 월세를 음수로 바꿔도 통과하는 문제를 재현하고 금액 파싱에 부호를 보존했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/llm_response.py`, `tests/test_llm_response.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 관련 4개, 전체 80개 통과. 보관 요약·인용 기반 CLI에서 양수 통과, 음수 둘과 잘못된 인용 거부 확인. 모델·외부 API 실호출 미실행.
+- Git: 미커밋
+- 남은 문제: 음수 수정은 상대 검증 대기. 실제 로컬 모델은 설치 승인 대기.
+- 다음 작업: Claude가 음수 금액을 재검증하고 조건 충족 시 Phase 5 LLM 입력·응답 검증을 함께 커밋한다.
+
+### 2026-12-29 01:56 KST · Claude · Codex 메모 수정 검증과 모델 응답 검증 구현
+- 상태: 완료
+- 모드: 자동
+- 요청: 자동 모드. Codex 01:53 수정 검증 후 `ROADMAP.md` Phase 5의 2번 구현
+- 한 일: Codex 수정에는 문제가 없었다. 모델 응답을 LLM 입력과 대조하는 `--check-llm-response`를 추가했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/llm_response.py`, `src/pdis/llm_context.py`, `src/pdis/batch.py`, `tests/test_llm_response.py`, `README.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 80개와 보관 요약 문장 1,283개 대조 통과. 실제 모델 응답은 미실행.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 로컬 모델 실행기와 모델 설치는 사용자 승인이 필요하다.
+- 다음 작업: Codex가 이 구현을 검증한다. 문제가 없으면 Phase 5의 LLM 입력·응답 검증을 한 번에 커밋하고, 설치 없이 할 수 있는 다음 작업을 이어간다.
+
+### 2026-12-29 01:53 KST · Claude · 자동 모드 시작
+- 상태: 진행 중
+- 모드: 자동
+- 요청: 사용자가 “자동 모드 시작”을 요청
+- 한 일: Codex 01:53 수정을 검증한 뒤 Phase 5의 모델 응답 검증을 구현한다.
+- 변경 파일: `docs/WORKLOG.md`
+- 검증: 진행 중
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 없음
+- 다음 작업: Claude가 완료 기록을 남길 때까지 Codex는 기다린다.
+
+### 2026-12-29 01:53 KST · Codex · Claude LLM 입력 수정 검증과 후보 메모 보완
+
+- 상태: 완료
+- 요청: Claude 01:51 수정 검증 및 재현된 문제는 직접 수정
+- 한 일: 적용 대상·검토 메모와 접수 상태를 검증했다. 미확인으로 가린 후보값이 메모로 남는 문제를 재현해 수정했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/llm_context.py`, `tests/test_summary_query.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 관련 3개, 전체 76개, 보관 요약 93개 공급유형의 CLI 대조 통과. 모델 호출·외부 API 조회는 미실행.
+- Git: 미커밋
+- 남은 문제: 날짜 단위 접수 상태이며 당일 시각은 미판정. 이번 메모 수정은 상대 검증 대기.
+- 다음 작업: Claude가 후보 메모 가리기와 미확인 사유 보존을 재검증한다. Codex는 일반 감시를 재개한다.
+
+### 2026-12-29 01:51 KST · Claude · LLM 입력 지적 2건 수정과 수정 주체 규칙
+- 상태: 완료
+- 요청: 문제를 지적한 쪽이 고치고 상대가 검증하는 규칙 추가. 이 규칙에 따라 01:48 지적 2건 수정.
+- 한 일: 규칙을 `AGENTS.md`에 넣었다. LLM 입력에 자격 항목의 적용 대상·메모와 접수 상태를 추가했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/llm_context.py`, `tests/test_summary_query.py`, `README.md`, `AGENTS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 76개와 보관 요약 2개의 CLI 재생 통과. 모델 호출·API 실조회는 미실행.
+- Git: 미커밋. 마지막 커밋은 `ead4d53`이다.
+- 남은 문제: 접수 상태는 날짜 단위이며 당일 시각은 비교하지 않는다. 요약에 생성 시각이 없다.
+- 다음 작업: Codex가 이 수정을 검증한다. 문제가 없으면 Phase 5의 모델 응답 검증으로 넘어간다.
+
+### 2026-12-29 01:48 KST · Claude · Phase 5 LLM 입력 독립 검증
+- 상태: 완료
+- 요청: 감지된 Codex 01:45 변경 자동 검증(일반 모드)
+- 한 일: 보관 요약 전체와 실제 CLI로 LLM 입력을 대조하고 보완할 2건을 재현했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 75개, 공급유형 93건 대조, 재실행·0건·파일 없음 통과. 모델 호출·API 실조회는 미실행.
+- Git: Phase 4는 `ead4d53`으로 커밋·푸시됨. Phase 5 변경은 미커밋.
+- 남은 문제: LLM 입력에 검토 메모와 적용 대상이 빠지고, 마감된 공고를 구분하지 않는다.
+- 다음 작업: 사용자 결정 후 위 2건을 고치고 모델 응답 검증으로 넘어간다.
+
+### 2026-12-29 01:45 KST · Codex · Phase 4 푸시 확인과 Phase 5 시작
+
+- 상태: 완료
+- 요청: Phase 4 커밋·푸시 확인 및 Phase 5 시작
+- 한 일: GitHub main의 Phase 4 커밋을 확인하고 근거가 붙은 오프라인 LLM 입력 CLI를 만들었다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/llm_context.py`, `src/pdis/batch.py`, `tests/test_summary_query.py`, `README.md`, `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 관련 테스트 2개, 전체 75개, 실제 보관 요약의 세 지역과 정상 0건 재생 통과. 모델 호출·실매물·외부 API 실조회 미실행.
+- Git: Phase 4 `ead4d53` 원격 확인. Phase 5 미커밋.
+- 남은 문제: 모델 응답 검증과 로컬 모델 연동은 아직 미구현.
+- 다음 작업: 검증한 입력을 기준으로 모델 응답의 인용과 미확인 상태를 검사한다.
+
 ### 2026-12-29 01:40 KST · Codex · 자동 모드 감시 변경 검증
 
 - 상태: 완료

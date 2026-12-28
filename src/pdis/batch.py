@@ -11,13 +11,15 @@ from pathlib import Path
 from pdis.api_collection import run_api
 from pdis.api_config import MissingApiKey
 from pdis.attachment_archive import AttachmentContext, archive_pdf, context_for_notice
-from pdis.collection_settings import REGION_NAMES, CollectionSettings, load_settings
-from pdis.daily_summary import write_daily_summary
+from pdis.collection_settings import REGION_CODES, REGION_NAMES, CollectionSettings, load_settings
+from pdis.daily_summary import SummaryNotice, is_housing_notice, row_regions, write_daily_summary
 from pdis.gmuc_pdf import collect_gmuc
 from pdis.housing.cost_comparison import compare_sample, load_market_sample
 from pdis.housing.manual_listings import cancel_listing, import_listings, list_listings, restore_listing
 from pdis.housing.notice_identity import notice_key
 from pdis.housing.sources.public_api import ODCLOUD_SOURCES, Query, SOURCES
+from pdis.llm_context import build_context
+from pdis.llm_response import check_response
 from pdis.pdf_inbox import pending_paths, process_inbox, title_key
 from pdis.public_notices import BOARD_BY_NAME, collect_board, collect_gh_attachment, myhome_matches
 from pdis.public_pdf import PublicWebSession, download_pdf
@@ -92,16 +94,23 @@ def print_priority(
             grouped[notice_key(source, external_id, fields)].append((source, fields))
 
     matches = []
-    for records in grouped.values():
+    for (source, _), records in grouped.items():
+        # iH posts land sales, bids and results on the same board.
+        if not is_housing_notice(SummaryNotice(source, [row for _, row in records])):
+            continue
         address = " ".join(row.get(key) or "" for _, row in records for key in ("district", "address"))
         name = " ".join(row.get(key) or "" for _, row in records for key in ("title", "complex"))
         ranked = [(SOURCE_NAMES[source], row) for source, row in sorted(records, key=lambda item: item[0] != "lh")]
         first = ranked[0][1]
+        regions = set().union(*(row_regions(row) or ({"28"} if source == "ih" else set()) for source, row in records))
         deadline = next((row["application_end_date"] for _, row in ranked if row.get("application_end_date")), None)
         sources = ", ".join(dict.fromkeys(source for source, _ in ranked))
         for index, city in enumerate(cities):
-            if city in address or city in name:
-                evidence = "주소·시군구" if city in address else "공고·단지명"
+            if city in REGION_CODES:
+                evidence = "시·도" if REGION_CODES[city] in regions else None
+            else:
+                evidence = "주소·시군구" if city in address else "공고·단지명" if city in name else None
+            if evidence:
                 if deadline is None:
                     period = 1
                 else:
@@ -245,6 +254,10 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
     documents.add_argument("--inbox", action="store_true", help="inbox의 PDF만 처리하고 확인 대기 파일을 등록합니다")
     documents.add_argument("--report", action="store_true", help="저장된 자료로 우선 지역 공고 일일 요약만 작성합니다")
     documents.add_argument("--query", nargs=2, metavar=("지역", "신청유형"), help="저장된 요약 JSON에서 공급유형을 조회합니다")
+    documents.add_argument("--llm-context", nargs=2, metavar=("지역", "신청유형"),
+                           help="저장된 요약에서 인용 ID가 붙은 오프라인 LLM 입력 JSON을 만듭니다")
+    documents.add_argument("--check-llm-response", nargs=2, type=Path, metavar=("입력JSON", "응답JSON"),
+                           help="모델 응답의 인용·공급유형·미확인 상태·숫자를 LLM 입력과 대조합니다")
     documents.add_argument("--compare-costs", type=Path, metavar="표본목록",
                            help="국토부 전월세와 K-apt 관리비 표본을 오프라인으로 비교합니다")
     documents.add_argument("--import-listings", type=Path, metavar="매물CSV",
@@ -270,23 +283,32 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
     pdf_mode = args.pdf or args.web_pdf
     if not pdf_mode and any((args.notice_id, args.source, args.city, args.region, args.posted, args.title)):
         parser.error("PDF 설정에는 --pdf 또는 --web-pdf가 필요합니다")
-    if not args.query and any(value is not None for value in (args.rank, args.query_start, args.query_end, args.summary)):
-        parser.error("요약 조회 옵션에는 --query가 필요합니다")
-    if args.query and (args.dry_run or (args.rank is not None and args.rank < 1)):
-        parser.error("--query는 --dry-run과 함께 사용할 수 없으며 순위는 1 이상이어야 합니다")
+    summary_query = args.query or args.llm_context
+    if not summary_query and any(value is not None for value in (args.rank, args.query_start, args.query_end, args.summary)):
+        parser.error("요약 조회 옵션에는 --query 또는 --llm-context가 필요합니다")
+    if summary_query and (args.dry_run or (args.rank is not None and args.rank < 1)):
+        parser.error("요약 조회는 --dry-run과 함께 사용할 수 없으며 순위는 1 이상이어야 합니다")
     if not args.listings and (args.listing_city or args.market_sample):
         parser.error("--listing-city 및 --market-sample은 --listings와 함께 사용하세요")
     listing_mode = args.import_listings or args.listings or args.cancel_listing or args.restore_listing
     if listing_mode and args.dry_run:
         parser.error("수기 매물 등록과 조회에는 --dry-run을 사용할 수 없습니다")
+    if args.check_llm_response and args.dry_run:
+        parser.error("--check-llm-response와 --dry-run은 함께 사용할 수 없습니다")
     today = datetime.now(KST).date()
     try:
-        if args.query:
+        if args.check_llm_response:
+            result = check_response(*(project_root / path for path in args.check_llm_response))
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["status"] == "accepted" else 1
+        if summary_query:
             path = args.summary
             if path is None:
                 settings = load_settings(project_root / args.config, project_root, today)
                 path = latest_summary(settings.data_dir / "reports")
-            result = query_summary(project_root / path, *args.query, args.rank, args.query_start, args.query_end)
+            result = query_summary(project_root / path, *summary_query, args.rank, args.query_start, args.query_end)
+            if args.llm_context:
+                result = build_context(result)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         settings = load_settings(project_root / args.config, project_root, today)

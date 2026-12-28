@@ -59,11 +59,32 @@ def locality_match(city: str, locality: dict) -> bool:
     return locality["city"] in (city, city.removesuffix("시").removesuffix("군"))
 
 
+def row_regions(row: dict) -> set[str]:
+    names = (row.get("region"), (row.get("address") or "").split(" ", 1)[0])
+    return {REGION_CODES[name] for name in names if name in REGION_CODES}
+
+
+def notice_cities(notice: SummaryNotice) -> set[str]:
+    """시·군·구 stated by the source, the archive folder or a PDF supply table."""
+    names = notice.archive_cities | {item["city"] for _, result in notice.pdfs
+                                     for item in result.get("supply_localities", [])}
+    for row in notice.rows:
+        names.update((row.get(key) or "").split(" ", 1)[0] for key in ("city", "district"))
+        names.update((row.get("address") or "").split()[1:2])
+    return {name for name in names if name and name not in REGION_CODES and name not in ("시군구", "시군구 미확인", "복수 시군구")}
+
+
+def titled_cities(notice: SummaryNotice, known: dict[str, set[str]]) -> set[str]:
+    """Cities that only the title names, limited to those other notices of the same 시·도 state."""
+    return {city for code in notice_regions(notice) for city in known.get(code, ())
+            if len(city) > 2 and city.endswith(("시", "군"))
+            and re.search(rf"(?<![가-힣]){re.escape(city[:-1])}", notice.title)}
+
+
 def notice_regions(notice: SummaryNotice) -> set[str]:
     codes = notice.archive_regions.copy()
     for row in notice.rows:
-        names = (row.get("region"), (row.get("address") or "").split(" ", 1)[0])
-        codes.update(REGION_CODES[name] for name in names if name in REGION_CODES)
+        codes.update(row_regions(row))
     if notice.source == "ih" and not codes:
         codes.add("28")
     return codes
@@ -71,9 +92,15 @@ def notice_regions(notice: SummaryNotice) -> set[str]:
 
 def is_housing_notice(notice: SummaryNotice) -> bool:
     if notice.source == "ih":
+        title = re.sub(r"\s+", "", notice.title)
+        if re.search(r"상가|접수사이트(?:이용)?안내|당첨자발표", title):
+            return False
+        # iH files its jeonse tenant recruitment under 주택분양.
+        if notice.rows[0].get("category") == "주택분양":
+            return "임차인모집공고" in title
         return notice.rows[0].get("category") in {"일반임대", "임대", "매입임대", "전세임대", "임대주택"} and recruitment(
             NoticeRecord("", "", notice.rows[0]),
-        ) and "상가" not in notice.title
+        )
     return notice.rows[0].get("category") not in {"가정어린이집", "임대상가", "상가", "상가분양", "토지분양"}
 
 
@@ -532,6 +559,9 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
     output = folder / f"{day.isoformat()}_공고요약.md"
     regions = [code for code in REGION_NAMES if code in settings.regions]
     regions += [code for code in settings.regions if code not in REGION_NAMES]
+    cities = tuple(name for name in settings.priority_cities if name not in REGION_CODES)
+    regions.sort(key=lambda code: (settings.priority_cities.index(REGION_NAMES[code])
+                                   if REGION_NAMES.get(code) in settings.priority_cities else len(settings.priority_cities)))
     title = "·".join(REGION_NAMES.get(code, code) for code in regions)
     lines = [f"# {title} 공고 일일 요약", "",
              f"기준일 {day} KST · 게시일 범위 {settings.start} ~ {settings.end}", "",
@@ -544,6 +574,10 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
     sections.update({REGION_NAMES.get(code, code): ([], []) for code in regions})
     unknown = "지역 확인 필요"
     coverage = set(regions)
+    known_cities = {}
+    for notice in notices:
+        for code in notice_regions(notice):
+            known_cities.setdefault(code, set()).update(notice_cities(notice))
     for notice in notices:
         if id(notice) in replacements or not is_housing_notice(notice):
             continue
@@ -555,7 +589,7 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
             continue
         rows = notice.rows + (original.rows if original else [])
         pdfs = notice.pdfs + (original.pdfs if original else [])
-        priority = next((city for city in settings.priority_cities if city in notice.archive_cities
+        priority = next((city for city in cities if city in notice.archive_cities
                          or (original and city in original.archive_cities)
                          or any(city_match(city, row) for row in rows)
                          or any(locality_match(city, item) for _, result in pdfs
@@ -568,12 +602,14 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
     results = []
     for name, (recent, archived) in sections.items():
         lines.extend([f"## {clean(name)}", ""])
-        city = name if name in settings.priority_cities else None
+        city = name if name in cities else None
         for outside_period, label, group in ((False, "조회 기간 내 공고", recent), (True, "기간 밖 보관 PDF", archived)):
             lines.extend([f"### {label} ({len(group)}건)", ""])
             for notice in sorted(group, key=lambda item: (item.posted, item.title), reverse=True):
                 facts = render_notice(lines, notice, previous.get(id(notice)), city, folder, now)
-                results.append({"section": name, "outside_period": outside_period, **facts})
+                related = [item for item in (notice, previous.get(id(notice))) if item]
+                places = set().union(*(notice_cities(item) | titled_cities(item, known_cities) for item in related))
+                results.append({"section": name, "cities": sorted(places), "outside_period": outside_period, **facts})
             lines.append("")
     runs = report(database, day)["runs"]
     failed = [run for run in runs if run["status"] in ("partial", "failed", "interrupted")]

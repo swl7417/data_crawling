@@ -77,7 +77,7 @@ class OdcloudCollectionTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 0)
             self.assertEqual(main(self.root, []), 0, output.getvalue())
             self.assertEqual(main(self.root, []), 0, output.getvalue())
-        self.assertIn("부천시 | 경기 임대주택", output.getvalue())
+        self.assertIn("경기 | 경기 임대주택", output.getvalue())
         data = self.root / "data"
         with closing(open_database(data)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM notice WHERE source_code='applyhome'").fetchone()[0], 3)

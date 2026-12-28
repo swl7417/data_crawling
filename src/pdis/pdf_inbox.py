@@ -13,6 +13,7 @@ from pdis.housing.notice_identity import notice_key
 from pdis.housing.pdf_notice import PARSER_VERSION
 from pdis.ocr_approval import prompt_ocr_fields, read_approval, save_approval
 from pdis.pdf_ocr import print_scan_review, scan_review
+from pdis.regions import REGION_CODES
 from pdis.storage.raw import read_raw
 
 DATE_PATTERN = r"(?<!\d)(20\d{2})(?:[.\-/년]\s*|\s+)?(\d{1,2})(?:[.\-/월]\s*|\s+)?(\d{1,2})(?!\d)"
@@ -121,6 +122,17 @@ def match_notice(
         if (name := (candidate.fields.get("district") or "").strip())
     }
     return match, cities, ""
+
+
+def title_cities(catalog: dict[str, list[NoticeCandidate]], match: NoticeCandidate, extra: tuple[str, ...]) -> set[str]:
+    """시·군·구 named in the title, among those the stored notices of the same 시·도 use."""
+    region = REGION_CODES.get(match.fields.get("region"))
+    names = {(candidate.fields.get("district") or "").split(" ", 1)[0]
+             for candidates in catalog.values() for candidate in candidates
+             if region and REGION_CODES.get(candidate.fields.get("region")) == region}
+    names.update(extra)
+    return {name for name in names if name and name not in REGION_CODES
+            and re.search(rf"(?<![가-힣]){re.escape(name)}", match.fields["title"])}
 
 
 def pending_paths(inbox: Path) -> list[Path]:
@@ -280,7 +292,7 @@ def process_inbox(
                         continue
                 else:
                     if not cities:
-                        cities = {city for city in priority_cities if city in match.fields["title"]}
+                        cities = title_cities(catalog, match, priority_cities)
                     city = next(iter(cities)) if len(cities) == 1 else ("복수 시군구" if cities else "시군구 미확인")
                     context = context_for_notice(database, match.source, match.external_id, city)
             result = archive_pdf(database, data_dir, context, path.name, raw, reuse_registered=True)

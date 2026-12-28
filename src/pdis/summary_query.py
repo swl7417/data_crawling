@@ -1,4 +1,5 @@
 import json
+import re
 import unicodedata
 from datetime import date
 from pathlib import Path
@@ -40,10 +41,20 @@ def query_summary(path: Path, region: str, audience: str, rank: int | None,
     matches, unconfirmed_dates = [], []
     supply_count = 0
     for notice in report["notices"]:
-        areas = {region_key(notice["section"]), *notice.get("region_codes", [])}
+        section = region_key(notice["section"])
+        regions = set(notice.get("region_codes", []))
+        if section in REGION_CODES.values():
+            regions.add(section)
+        cities = {section, *(region_key(city) for city in notice.get("cities", []))} - regions
         for supply in notice.get("supply_types", []):
             supply_count += 1
-            if area not in areas and area != region_key(supply["locality"]):
+            names = re.split(r"[\s,·/]+", supply["locality"])
+            # 옥길지구 is a housing district, not a 구.
+            stated = {region_key(name) for name in names if name not in REGION_CODES
+                      and re.search(r"[가-힣](?:시|군|(?<!지)구)$", name)}
+            named_cities = cities & {region_key(name) for name in names}
+            places = stated | named_cities or cities
+            if area not in regions | places and area != region_key(supply["locality"]):
                 continue
             if applicant != normalized_label(supply["audience"]) or (rank is not None and rank != supply.get("priority")):
                 continue

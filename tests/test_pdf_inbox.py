@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from pdis.attachment_archive import AttachmentContext, archive_pdf
 from pdis.batch import main
-from pdis.pdf_inbox import NoticeCandidate, match_notice, notice_catalog, process_inbox, title_key
+from pdis.pdf_inbox import NoticeCandidate, match_notice, notice_catalog, process_inbox, title_cities, title_key
 from pdis.storage.database import KST, open_database
 
 TITLE = "20261207_부천시 행복주택 예비입주자 모집공고"
@@ -195,6 +195,16 @@ class PdfInboxTests(unittest.TestCase):
         match, _, reason = match_notice({title_key(TITLE): [NoticeCandidate("lh", LH_ID, fields)]}, FILENAME, wrong_date)
         self.assertIsNone(match)
         self.assertIn("게시일", reason)
+
+    def test_city_comes_from_the_title_and_stored_districts_of_the_same_region(self):
+        def candidate(title, region, district=""):
+            return NoticeCandidate("lh", title, {"title": title, "region": region, "district": district})
+
+        notices = [candidate("a", "경기도", "하남시"), candidate("b", "서울특별시", "강남구"), candidate("c", "경기도", "경기도")]
+        catalog = {item.external_id: [item] for item in notices}
+        self.assertEqual(title_cities(catalog, candidate("하남시 장기전세", "경기도"), ()), {"하남시"})
+        self.assertEqual(title_cities(catalog, candidate("강남구 매입임대", "경기도"), ()), set())
+        self.assertEqual(title_cities(catalog, candidate("부천시 행복주택", "경기도"), ("서울", "경기", "부천시")), {"부천시"})
 
     def test_inbox_keeps_unmatched_files_and_reuses_the_completed_attachment(self):
         matching = self.inbox / FILENAME

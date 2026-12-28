@@ -10,10 +10,12 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from pdis.batch import collect
+from pdis.batch import collect, print_priority
 from pdis.collection_settings import load_settings
+from pdis.housing.sources.public_api import NoticeRecord, Query
 from pdis.http_api import HttpResponse
-from pdis.storage.database import open_database
+from pdis.storage.database import open_database, start_run
+from pdis.storage.notices import LocatedNotice, save_notices
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -87,6 +89,41 @@ class CollectionRunnerTests(unittest.TestCase):
         fixed = load_settings(self.config, self.root, self.today)
         self.assertEqual((fixed.start, fixed.end, fixed.date_mode), (date(2026, 1, 1), date(2026, 1, 7), "fixed"))
 
+    def test_priorities_default_to_the_collected_regions_and_follow_configured_order(self):
+        def priorities(regions, report=""):
+            self.config.write_text(f"[collection]\nsources=lh\nregions={regions}\n{report}", encoding="utf-8")
+            return load_settings(self.config, self.root, self.today).priority_cities
+
+        self.assertEqual(priorities("서울,경기,인천"), ("서울", "경기", "인천"))
+        self.assertEqual(priorities("경기"), ("경기",))
+        self.assertEqual(priorities("수도권", "[report]\npriority_cities=인천광역시,광명시,경기도\n"),
+                         ("인천", "광명시", "경기"))
+        self.assertEqual(priorities("수도권", "[report]\npriority_cities=\n"), ())
+        shipped = load_settings(ROOT / "config/collection.ini", self.root, self.today)
+        self.assertEqual(shipped.regions, ("11", "41", "28"))
+        self.assertEqual(shipped.priority_cities, ("서울", "경기", "인천"))
+
+    def test_region_candidates_leave_out_posts_that_are_not_housing_recruitment(self):
+        posts = [("영구임대 예비입주자 모집 공고", "일반임대"), ("행복주택 예비입주자 선정 결과 발표", "일반임대"),
+                 ("공동주택용지 공급공고", "토지분양"), ("단지 내 상가 입점자 모집 공고", "일반임대"),
+                 ("아파트 전세 임차인 모집 공고", "주택분양"), ("아파트 전세 임차인 모집 접수 사이트 안내", "주택분양"),
+                 ("아파트 전세 임차인 모집 공고 접수 사이트 안내", "주택분양"),
+                 ("아파트 전세 임차인 모집 공고 당첨자 발표", "주택분양"),
+                 ("무순위(사후) 입주자모집공고", "주택분양"), ("상가 임차인 모집 공고", "주택분양")]
+        with closing(open_database(self.root / "data")) as database, redirect_stdout(io.StringIO()) as output:
+            run = start_run(database, source_code="ih", query_json="{}")
+            database.execute("INSERT INTO api_fetch_attempt (run_id, page_number, attempt_number, attempted_at) "
+                             "VALUES (?,1,1,'2026-12-08T00:00:00Z')", (run,))
+            database.commit()
+            save_notices(database, run, "ih", [
+                LocatedNotice(NoticeRecord(f"notice:{number}", "", {
+                    "title": title, "category": category, "announced_date": "2026-12-07"}), 1, 1, number)
+                for number, (title, category) in enumerate(posts, 1)], 0)
+            print_priority(database, [(run, Query(date(2026, 12, 1), self.today))], ("서울", "인천"), self.today)
+        self.assertIn("인천 | 영구임대 예비입주자 모집 공고", output.getvalue())
+        self.assertIn("인천 | 아파트 전세 임차인 모집 공고", output.getvalue())
+        self.assertEqual(output.getvalue().count(" | 마감 "), 2)
+
     def test_missing_fixed_dates_and_city_in_province_setting_are_reported(self):
         self.config.write_text("[collection]\nregions=경기\n[period]\nmode=fixed\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "start_date와 end_date"):
@@ -98,7 +135,7 @@ class CollectionRunnerTests(unittest.TestCase):
     def test_batch_continues_after_missing_key_and_reports_shared_notice_once(self):
         self.config.write_text(
             "[collection]\nsources=ih,lh,myhome\nregions=28,41\nlookback_days=7\npage_size=10\n"
-            "api_config=keys.ini\n[lh]\ntypes=06\n",
+            "api_config=keys.ini\n[lh]\ntypes=06\n[report]\npriority_cities=부천시,광명시\n",
             encoding="utf-8",
         )
         (self.root / "keys.ini").write_text(

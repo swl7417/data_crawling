@@ -80,7 +80,7 @@ class DailySummaryTests(unittest.TestCase):
             root = Path(folder)
             data = root / "data"
             (root / "config").mkdir()
-            (root / "config" / "collection.ini").write_text("[collection]\nsources=lh\n", encoding="utf-8")
+            (root / "config" / "collection.ini").write_text("[collection]\nsources=lh\n[report]\npriority_cities=부천시,광명시\n", encoding="utf-8")
             with closing(open_database(data)) as database:
                 run = start_run(database, source_code="lh", query_json="{}")
                 database.execute(
@@ -195,11 +195,24 @@ class DailySummaryTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "config").mkdir()
-            (root / "config" / "collection.ini").write_text("[collection]\nsources=lh\n", encoding="utf-8")
+            config = root / "config" / "collection.ini"
+            report = root / "data/reports/2026-12-16_공고요약.md"
             with patch("pdis.daily_summary.load_notices", return_value=rows), patch("pdis.batch.datetime") as clock, redirect_stdout(io.StringIO()):
                 clock.now.return_value = datetime(2026, 12, 16, 20, tzinfo=KST)
+                config.write_text("[collection]\nsources=lh\n", encoding="utf-8")
                 self.assertEqual(main(root, ["--report"]), 0)
-            output = (root / "data/reports/2026-12-16_공고요약.md").read_text(encoding="utf-8")
+                metro = report.read_text(encoding="utf-8")
+                payload = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+                config.write_text("[collection]\nsources=lh\n[report]\npriority_cities=부천시,광명시\n", encoding="utf-8")
+                self.assertEqual(main(root, ["--report"]), 0)
+            output = report.read_text(encoding="utf-8")
+        self.assertEqual([line for line in metro.splitlines() if line.startswith("## ")],
+                         ["## 서울", "## 경기", "## 인천", "## 수집 상태"])
+        self.assertEqual({notice["title"]: notice["section"] for notice in payload["notices"]}, {
+            "부천시 행복주택": "경기", "광명시 매입임대": "경기", "안양 행복주택": "경기", "동작 행복주택": "서울",
+            "옹진백령 영구임대": "인천", "인천 국민임대 예비입주자 모집": "인천"})
+        self.assertEqual(payload["priority_week"]["cities"], ["서울", "경기", "인천"])
+        self.assertEqual(len(payload["priority_week"]["unconfirmed_official_urls"]), 6)
         sections = [line for line in output.splitlines() if line.startswith("## ")]
         self.assertEqual(sections[:5], ["## 부천시", "## 광명시", "## 서울", "## 경기", "## 인천"])
         self.assertEqual(output.count("#### 부천시 행복주택"), 1)

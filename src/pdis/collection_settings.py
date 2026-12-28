@@ -6,13 +6,7 @@ from pathlib import Path
 
 from pdis.housing.sources.public_api import Query, SOURCES
 from pdis.public_notices import BOARDS, WEB_SOURCES
-
-REGION_NAMES = {"11": "서울", "41": "경기", "28": "인천"}
-REGION_CODES = {
-    "서울": "11", "서울특별시": "11",
-    "경기": "41", "경기도": "41",
-    "인천": "28", "인천광역시": "28",
-}
+from pdis.regions import REGION_CODES, REGION_NAMES
 
 
 @dataclass(frozen=True)
@@ -49,6 +43,15 @@ def region_codes(value: str) -> tuple[str, ...]:
     if not codes:
         raise ValueError("regions에 검색할 시·도를 하나 이상 입력하세요")
     return tuple(dict.fromkeys(codes))
+
+
+def priority_names(value: str, regions: tuple[str, ...]) -> tuple[str, ...]:
+    """Keep cities as written; name a 시·도 the way the summary does and drop those that are not collected."""
+    names = []
+    for name in comma_list(value):
+        codes = list(REGION_NAMES) if name == "수도권" else [REGION_CODES[name]] if name in REGION_CODES else None
+        names.extend([name] if codes is None else (REGION_NAMES[code] for code in codes if code in regions))
+    return tuple(dict.fromkeys(names))
 
 
 def date_range(config: ConfigParser, today: date) -> tuple[date, date, str]:
@@ -147,7 +150,7 @@ def load_settings(path: Path, project_root: Path, today: date) -> CollectionSett
             or "config/local/apis.ini"
         ),
         jobs=tuple(jobs),
-        priority_cities=comma_list(config.get("report", "priority_cities", fallback="부천시,광명시")),
+        priority_cities=priority_names(config.get("report", "priority_cities", fallback="수도권"), regions),
         regions=regions,
         start=start,
         end=end,
