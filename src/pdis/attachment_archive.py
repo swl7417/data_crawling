@@ -74,7 +74,7 @@ def archived_attachment(database: sqlite3.Connection, digest: str) -> sqlite3.Ro
     return database.execute(
         """
         SELECT a.archive_folder, a.context_json, a.origin_url, a.file_url,
-               n.source_code, n.external_id, r.relative_path, p.parser_version
+               n.source_code, n.external_id, r.relative_path, p.parser_version, p.result_json
         FROM notice_attachment a
         JOIN raw_artifact r ON r.sha256 = a.raw_sha256
         LEFT JOIN notice n ON n.id = a.notice_id
@@ -240,6 +240,7 @@ def archive_pdf(
     summary, extracted = write_exports(data_dir, folder, original, digest, context, result)
     return {
         "title": context.title, "folder": data_dir / folder, "original": data_dir / original,
+        "origin_url": context.origin_url,
         "summary": summary, "json": extracted,
         "reused": raw is not None, "new_attachment": inserted.rowcount == 1,
         "pages": result["page_count"], "areas": len(result["areas"]),

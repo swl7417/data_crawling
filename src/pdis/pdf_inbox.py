@@ -8,9 +8,11 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pdis.attachment_archive import AttachmentContext, archive_pdf, archived_attachment, context_for_notice
+from pdis.attachment_archive import AttachmentContext, archive_pdf, archived_attachment, archived_context, context_for_notice
 from pdis.housing.notice_identity import notice_key
 from pdis.housing.pdf_notice import PARSER_VERSION
+from pdis.ocr_approval import prompt_ocr_fields, read_approval, save_approval
+from pdis.pdf_ocr import print_scan_review, scan_review
 from pdis.storage.raw import read_raw
 
 DATE_PATTERN = r"(?<!\d)(20\d{2})(?:[.\-/년]\s*|\s+)?(\d{1,2})(?:[.\-/월]\s*|\s+)?(\d{1,2})(?!\d)"
@@ -170,6 +172,57 @@ def prompt_for_registration(path: Path, page_text: str) -> AttachmentContext | N
         return None
 
 
+def review_scan(
+    database: sqlite3.Connection, data_dir: Path, path: Path, raw: bytes, digest: str,
+    review: tuple[Path, list[dict]], previous: sqlite3.Row | None, interactive: bool,
+) -> str:
+    existing = read_approval(data_dir, digest)
+    fallback = "reused" if existing and previous is not None else "waiting"
+    if not interactive and fallback == "reused":
+        read_raw(data_dir, digest, relative_path=previous["relative_path"])
+        print(f"  기존 OCR 승인 사용 | {path.name}")
+        return fallback
+    print_scan_review(path, *review, previously_approved=fallback == "reused")
+    if not interactive:
+        return fallback
+    try:
+        if input("    원문과 대조한 값을 승인할까요? [y/N] ").strip().lower() != "y":
+            return fallback
+        fields = prompt_ocr_fields(len(review[1]))
+        if not fields:
+            return fallback
+        if previous is not None:
+            context = archived_context(database, previous, Path(previous["archive_folder"]))
+        else:
+            match, cities, _ = match_notice(notice_catalog(database), path.name, "")
+            if match is not None:
+                city = next(iter(cities)) if len(cities) == 1 else ("복수 시군구" if cities else "시군구 미확인")
+                context = context_for_notice(database, match.source, match.external_id, city)
+            else:
+                context = prompt_for_registration(path, "")
+        if context is None:
+            return fallback
+        print(f"    연결할 공고 | {context.title} | {context.origin_url or '공식 링크 미확인'}")
+        if deadline := fields.get("deadline"):
+            print(f"    접수 마감 {deadline['value']} · PDF {deadline['page']}쪽")
+        if rent := fields.get("rent"):
+            unit = " · ".join(part for part in (rent["complex"], rent["unit_type"]) if part)
+            print(f"    임대조건 {unit} · {rent['audience'] or '공급대상 미확인'}")
+            for key, label in (("deposit_krw", "보증금"), ("monthly_rent_krw", "월세")):
+                if amount := rent.get(key):
+                    print(f"      {label} {amount['value']:,}원 · PDF {amount['page']}쪽")
+        if input("    입력한 값과 쪽수를 이 공고에 저장할까요? [y/N] ").strip().lower() != "y":
+            return fallback
+    except EOFError:
+        return fallback
+    result = archive_pdf(database, data_dir, context, path.name, raw, reuse_registered=True)
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        save_approval(data_dir, digest, result["folder"], result["origin_url"], fields)
+    print(f"  OCR 승인 저장 | {path.name} | 일일 요약 갱신: python run_collection.py --report")
+    return "imported" if result["new_attachment"] else "reused"
+
+
 def process_inbox(
     database: sqlite3.Connection, data_dir: Path, inbox: Path, priority_cities: tuple[str, ...],
     *, interactive: bool = False,
@@ -180,7 +233,7 @@ def process_inbox(
         return 0
 
     print(f"\ninbox PDF 확인 ({len(paths)}건)")
-    imported = reused = waiting = 0
+    counts = {"imported": 0, "reused": 0, "waiting": 0}
     catalog = None
     for path in paths:
         try:
@@ -189,6 +242,13 @@ def process_inbox(
             previous = archived_attachment(database, digest)
             context = None
             if previous is not None:
+                extraction = previous["result_json"]
+                if extraction and json.loads(extraction).get("text_pages") == 0:
+                    review = scan_review(raw, digest, data_dir)
+                    if review is not None:
+                        outcome = review_scan(database, data_dir, path, raw, digest, review, previous, interactive)
+                        counts[outcome] += 1
+                        continue
                 folder = previous["archive_folder"]
                 output = data_dir / folder / "02_추출"
                 suffix = f"{digest[:12]}-v{PARSER_VERSION}"
@@ -197,20 +257,26 @@ def process_inbox(
                 )):
                     read_raw(data_dir, digest, relative_path=previous["relative_path"])
                     print(f"  이미 보관 | {path.name}\n    {data_dir / folder}")
-                    reused += 1
+                    counts["reused"] += 1
                     continue
             else:
                 if not raw.startswith(b"%PDF-"):
                     raise ValueError("파일 내용이 PDF 형식이 아닙니다")
+                page_text = first_page_text(raw)
+                if not page_text.strip():
+                    review = scan_review(raw, digest, data_dir)
+                    if review is not None:
+                        outcome = review_scan(database, data_dir, path, raw, digest, review, previous, interactive)
+                        counts[outcome] += 1
+                        continue
                 if catalog is None:
                     catalog = notice_catalog(database)
-                page_text = first_page_text(raw)
                 match, cities, reason = match_notice(catalog, path.name, page_text)
                 if match is None:
                     print(f"  확인 대기 | {path.name} | {reason}")
                     context = prompt_for_registration(path, page_text) if interactive else None
                     if context is None:
-                        waiting += 1
+                        counts["waiting"] += 1
                         continue
                 else:
                     if not cities:
@@ -219,10 +285,10 @@ def process_inbox(
                     context = context_for_notice(database, match.source, match.external_id, city)
             result = archive_pdf(database, data_dir, context, path.name, raw, reuse_registered=True)
             if result["new_attachment"]:
-                imported += 1
+                counts["imported"] += 1
                 status = "보관 완료"
             else:
-                reused += 1
+                counts["reused"] += 1
                 status = "기존 보관본 사용"
             print(
                 f"  {status} | {path.name} | {result['title']}\n"
@@ -231,6 +297,6 @@ def process_inbox(
         except (ValueError, OSError, sqlite3.Error, RuntimeError) as error:
             detail = str(error) if isinstance(error, ValueError) else type(error).__name__
             print(f"  확인 대기 | {path.name} | {detail}")
-            waiting += 1
-    print(f"inbox 결과 | 보관 {imported}건 · 기존 {reused}건 · 확인 대기 {waiting}건")
-    return 2 if waiting else 0
+            counts["waiting"] += 1
+    print(f"inbox 결과 | 보관 {counts['imported']}건 · 기존 {counts['reused']}건 · 확인 대기 {counts['waiting']}건")
+    return 2 if counts["waiting"] else 0

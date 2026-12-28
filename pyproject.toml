@@ -20,4 +20,5 @@ pdis = "pdis.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"pdis" = ["pdf_ocr_windows.ps1"]
 "pdis.storage" = ["*.sql"]

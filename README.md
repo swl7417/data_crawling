@@ -1,6 +1,6 @@
 # Personal Data Intelligence System
 
-개인 PC에서 주거 데이터를 수집하고 원본과 출처를 보존한 뒤 Python으로 검증·평가하는 프로젝트다. **Phase 1**에서 LH·마이홈·iH의 수집, 원본 재생, SQLite 이력과 일일 보고를 검증했다. **Phase 2 실험**은 공고문 PDF의 로컬 보관과 추출을 다룬다.
+개인 PC에서 주거 데이터를 수집하고 원본과 출처를 보존한 뒤 Python으로 검증·평가하는 프로젝트다. **Phase 1**에서 LH·마이홈·iH의 수집, 원본 재생, SQLite 이력과 일일 보고를 검증했다. **Phase 2**에서 PDF 원본 보관, 근거가 연결된 일일 요약과 조회, 스캔본 OCR 값의 원문 대조와 선택 승인을 검증했다.
 
 ## 로컬 실행
 
@@ -36,7 +36,7 @@ python run_collection.py
 
 공식 웹 게시글의 검토 기록은 `data/official_notice_reviews.json`에 보관한다. 수집처, 공고 ID, 공식 URL이 일치하면 일일 요약 JSON에 `official_notice_review`로 포함한다.
 
-광명소하 행복주택, GH 소하동 청년 매입임대, 서울수서 A2BL 행복주택의 `supply_types`에는 신청 유형별 접수 일정, 기본 보증금·월세, 자격 요건을 공식 링크와 PDF 뷰어 쪽수와 함께 담는다. 유형 연결 기록은 `data/pdf_reviewed_supply_types.json`에 보관한다. 현재 공고의 공식 URL과 PDF SHA-256이 모두 일치할 때 적용한다. 계약 때 안내되는 금액은 `unconfirmed`로 표시하고, 공고에 있는 산정 기준은 `rent.rule`에서 확인할 수 있다.
+광명소하 행복주택, GH 소하동 청년 매입임대, 서울수서 A2BL 행복주택, 인천검단 AA35-2 영구임대 정정공고의 `supply_types`에는 신청 유형별 접수 일정, 기본 보증금·월세, 자격 요건을 공식 링크와 PDF 뷰어 쪽수와 함께 담는다. 유형 연결 기록은 `data/pdf_reviewed_supply_types.json`에 보관한다. 현재 공고의 공식 URL과 PDF SHA-256이 모두 일치할 때 적용한다. 계약 때 안내되는 금액은 `unconfirmed`로 표시하고, 공고에 있는 산정 기준은 `rent.rule`에서 확인할 수 있다.
 
 ### 공급유형 조회
 
@@ -58,7 +58,13 @@ python run_collection.py --query 광명 청년 --rank 2 --from 2026-12-10 --to 2
 
 ### 확인 대기 PDF 등록
 
-터미널에서 `python run_collection.py --inbox`를 실행한다. 확인 대기 파일에 `y`를 입력하면 독립 공고문으로 등록할 수 있다. 공식 공고를 보고 공고명, 기관, 지역, 게시일을 입력한다. 공식 게시글 주소도 함께 보관할 수 있다. 대괄호에 표시된 값은 Enter로 사용하고, 등록 여부를 묻는 첫 질문에서 Enter를 누르면 해당 파일을 건너뛴다.
+텍스트 레이어가 없는 PDF는 한국어 OCR 후보와 원본 쪽수를 안내하고 확인 대기로 남긴다. Windows의 한국어 OCR 기능을 사용하며, 후보와 화면상 좌표는 `data/ocr_pending/<PDF SHA-256>.json`에서 확인할 수 있다. 원문 대조 전에는 OCR 후보를 SQLite에 기록하거나 일일 요약에 확정값으로 넣지 않는다. Windows 한국어 OCR을 사용할 수 없는 환경에서도 스캔본은 사유를 표시하며 확인 대기로 남는다.
+
+스캔본을 승인하려면 터미널에서 `python run_collection.py --inbox`를 실행한다. 표시된 PDF 쪽에서 OCR 후보를 대조한 뒤 `y`를 누르고 공고 전체 마감일, 보증금, 월세 중 확인한 값과 쪽수만 입력한다. Enter로 빈 항목을 건너뛸 수 있다. 임대조건은 한 번에 한 주택형·호실씩 입력하며, 단지명과 공급대상도 확인한 경우 함께 적는다. 다른 행을 추가할 때는 같은 명령을 다시 실행한다. 저장 전에 연결할 공고와 입력값을 확인하고 `y`를 누른다.
+
+`python run_collection.py --report`로 요약을 갱신한다. 스캔본에서 승인한 값은 요약 JSON에 `reviewed_ocr` 근거로 들어가며 공식 게시글 주소와 PDF 쪽수를 함께 확인할 수 있다. 건너뛴 값과 쪽수는 미확인으로 남는다. 승인 내용은 `data/ocr_approved`에 원본별로 저장한다.
+
+터미널에서 `python run_collection.py --inbox`를 실행한다. 등록 여부를 묻는 텍스트 PDF에 `y`를 입력하면 독립 공고문으로 등록할 수 있다. 공식 공고를 보고 공고명, 기관, 지역, 게시일을 입력한다. 공식 게시글 주소도 함께 보관할 수 있다. 대괄호에 표시된 값은 Enter로 사용하고, 등록 여부를 묻는 첫 질문에서 Enter를 누르면 해당 파일을 건너뛴다.
 
 등록된 PDF는 파일명이 달라져도 내용이 같으면 기존 보관본을 재사용한다. 기본 수집과 입력을 받지 않는 실행에서는 확인 대기 사유를 표시하고 다음 파일로 넘어간다.
 
@@ -72,6 +78,35 @@ python run_collection.py --query 광명 청년 --rank 2 --from 2026-12-10 --to 2
 python run_collection.py --pdf 'data/inbox/붙임_부천시행복주택예비자모집공고(20261207).pdf' --notice-id '03:2015122300021172' --city 부천시
 python run_collection.py --web-pdf 'https://apply.gh.or.kr/sb/sr/sr7150/selectPbancDetailView.do?pbancKndCd=01&pbancNo=844' --source gh --region 경기도 --city 안양시 --posted 2026-11-25 --title '안양냉천 경기행복주택 입주자 모집 공고'
 ```
+
+## 부천·광명 주거비 표본 비교
+
+보관된 국토부 전월세 CSV와 K-apt의 원본 CSV·화면 검토값으로 2026년 8~10월 표본을 재현한다.
+
+```powershell
+python run_collection.py --compare-costs data/market_samples/2026-08_to_10/sample.json
+```
+
+결과는 같은 폴더의 `comparison.json`에 저장된다. 검토된 단지명, 법정동·지번·연도로 단지를 특정하고 계약월과 같은 발생월의 동일 전용면적 관리비만 연결한다. 보증금은 별도 기록하고, 월세와 K-apt 관리비 참고값이 모두 확인되면 `monthly_cost.rent_plus_management_krw`에 합계를 저장한다. 합계는 공용관리비·개별사용료·장기수선충당금 월부과액이 포함된 K-apt 공시값을 사용한다. 세대 실제 부과액, 월세 또는 관리비 근거가 부족한 월 합계는 미확인으로 남긴다.
+
+표본 목록에 매매 CSV가 있으면 계약일까지 최근 6개월의 동일 단지·전용면적 중개거래를 대조한다. 과거 CSV를 `sale_history_exports`로 추가하면 6개월 비교 표본이 2건 미만인 거래에 한해 12개월까지 확인한다. 해제 신고가 표시된 거래를 제외하고 개인 간 중개거래에서 구분 가능한 표본이 2건 이상일 때 최소 매매가 대비 보증금 비율을 참고값으로 기록한다. 보증금 안전성 판단의 별도 근거는 미확인으로 남는다.
+
+매매 CSV는 면적과 금액을 `전체`로 조회한 원본을 그대로 넣는다. 파일 상단의 지역과 계약일자가 비교 기간 전체를 덮지 않으면 6개월 비교는 `sale_period_unconfirmed`로 남고, 12개월 확대는 적용하지 않는다. 표본 목록에 입력한 관리비는 K-apt CSV의 ㎡당 금액×전용면적(차이 1원 미만) 및 구성 합계와 대조한다. 다르면 오류를 표시하고 이전 결과를 유지한다. K-apt CSV에는 발생월이 없으므로 `management_month`는 화면에서 직접 확인한다.
+
+### 비교용 API 이용 신청
+
+공공데이터포털에서 아래 서비스별로 활용신청하고, 승인된 일반 인증키를 `config/local/apis.ini`의 해당 `service_key`에 넣는다. 포털에 같은 인증키가 표시되면 승인된 섹션에 같은 값을 사용한다. 이 설정은 부천·광명 표본 API 대조 준비용이다.
+
+| 용도 | 공공데이터포털 데이터셋 | 설정 섹션 |
+|---|---|---|
+| 아파트 보증금·월세 | [아파트 전월세 실거래가 자료 15126474](https://www.data.go.kr/data/15126474/openapi.do) | `[molit_rent]` |
+| K-apt 단지코드 | [공동주택 단지 목록제공 서비스 15057332](https://www.data.go.kr/data/15057332/openapi.do) | `[kapt_list]` |
+| 단지 주소·전용면적 정보 | [공동주택 기본 정보제공 서비스 15058453](https://www.data.go.kr/data/15058453/openapi.do) | `[kapt_basic]` |
+| 공용관리비 | [공동주택관리비 공용관리비 15057937](https://www.data.go.kr/data/15057937/openapi.do) | `[kapt_common]` |
+| 개별사용료 | [공동주택관리비 개별사용료 15059469](https://www.data.go.kr/data/15059469/openapi.do) | `[kapt_usage]` |
+| 장기수선충당금 월부과액 | [공동주택관리비 장기수선충당금 15059160](https://www.data.go.kr/data/15059160/openapi.do) | `[kapt_reserve]` |
+
+관리비는 먼저 같은 단지·같은 발생월의 구성 항목과 단지 총액을 대조한다. 세대별 부과액과 API가 같은 기준으로 제공하지 않는 면적별 값은 미확인으로 둔다.
 
 ## 개별 명령
 

@@ -2,7 +2,7 @@ import io
 import json
 import unittest
 from contextlib import closing, redirect_stdout
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -10,7 +10,7 @@ from unittest.mock import patch
 from pdis.attachment_archive import AttachmentContext, archive_pdf
 from pdis.batch import main
 from pdis.pdf_inbox import NoticeCandidate, match_notice, notice_catalog, process_inbox, title_key
-from pdis.storage.database import open_database
+from pdis.storage.database import KST, open_database
 
 TITLE = "20261207_부천시 행복주택 예비입주자 모집공고"
 FILENAME = "붙임_부천시행복주택예비자모집공고(20261207).pdf"
@@ -45,6 +45,88 @@ class PdfInboxTests(unittest.TestCase):
         self.data = self.root / "data"
         self.inbox = self.data / "inbox"
         self.inbox.mkdir(parents=True)
+
+    def test_scan_candidates_stay_pending_and_do_not_update_a_matching_notice(self):
+        config = self.root / "config"
+        config.mkdir()
+        (config / "collection.ini").write_text("[collection]\nsources=lh\nregions=경기\n", encoding="utf-8")
+        original = self.inbox / FILENAME
+        original.write_bytes(b"%PDF-scan")
+        with closing(open_database(self.data)) as database:
+            add_notice(database, "lh", LH_ID, {"title": TITLE, "announced_date": "2026-12-07", "region": "경기도", "url": ORIGIN})
+        pages = [{"pdf_page": 2, "lines": [{"text": "월임대료 987,654원 · 접수 마감 2026-12-30"}]}]
+        output = io.StringIO()
+        with patch("pdis.pdf_inbox.first_page_text", return_value=""), patch(
+            "pdis.pdf_inbox.scan_review", return_value=(self.data / "ocr_pending" / "scan.json", pages),
+        ), patch("pdis.batch.datetime") as clock, patch("pdis.batch.sys.stdin", io.StringIO()), patch(
+            "builtins.input", side_effect=AssertionError("OCR stays pending"),
+        ), redirect_stdout(output):
+            clock.now.return_value = datetime(2026, 12, 17, tzinfo=KST)
+            self.assertEqual(main(self.root, ["--inbox"]), 2)
+            self.assertEqual(main(self.root, ["--report"]), 0)
+
+        self.assertIn("확인 대기", output.getvalue())
+        self.assertIn("원문 2쪽", output.getvalue())
+        self.assertIn("#page=2", output.getvalue())
+        self.assertIn("987,654", output.getvalue())
+        self.assertEqual(original.read_bytes(), b"%PDF-scan")
+        report = json.loads((self.data / "reports" / "2026-12-17_공고요약.json").read_bytes())
+        notice, = report["notices"]
+        self.assertEqual(notice["application"]["state"], "unconfirmed")
+        self.assertEqual(notice["rent_state"], "unconfirmed")
+        self.assertEqual(notice["current_pdfs"], [])
+        with closing(open_database(self.data)) as database:
+            self.assertEqual(database.execute("SELECT count(*) FROM notice_attachment").fetchone()[0], 0)
+
+    def test_scan_approval_publishes_only_selected_values_with_their_pages(self):
+        config = self.root / "config"
+        config.mkdir()
+        (config / "collection.ini").write_text("[collection]\nsources=lh\nregions=경기\n", encoding="utf-8")
+        original = self.inbox / FILENAME
+        original.write_bytes(b"%PDF-review")
+        with closing(open_database(self.data)) as database:
+            add_notice(database, "lh", LH_ID, {"title": TITLE, "announced_date": "2026-12-07",
+                                               "region": "경기도", "url": ORIGIN})
+        pages = [{"pdf_page": 1, "lines": [{"text": "접수 마감 2026-12-30"}]},
+                 {"pdf_page": 2, "lines": [{"text": "보증금 100,000원 월임대료 987,654원"}]}]
+        approved = io.StringIO("y\n2026-12-30 18:00\n3\n1\n26A\nA단지\n\n100,000\n2\n\ny\n")
+        cancelled = io.StringIO(approved.getvalue()[:-2] + "n\n")
+        with patch("pdis.pdf_inbox.first_page_text", return_value=""), patch(
+            "pdis.pdf_inbox.scan_review", return_value=(self.data / "ocr_pending" / "scan.json", pages),
+        ), patch("pdis.attachment_archive.parse_pdf", return_value={**RESULT, "page_count": 2, "text_pages": 0}), patch(
+            "pdis.batch.datetime",
+        ) as clock, redirect_stdout(io.StringIO()) as output:
+            clock.now.return_value = datetime(2026, 12, 17, tzinfo=KST)
+            with patch("pdis.batch.sys.stdin", cancelled), patch.object(cancelled, "isatty", return_value=True):
+                self.assertEqual(main(self.root, ["--inbox"]), 2)
+            self.assertFalse((self.data / "ocr_approved").exists())
+            with patch("pdis.batch.sys.stdin", approved), patch.object(approved, "isatty", return_value=True):
+                self.assertEqual(main(self.root, ["--inbox"]), 0)
+            with patch("pdis.batch.sys.stdin", io.StringIO()), patch(
+                "builtins.input", side_effect=AssertionError("replay must not ask"),
+            ):
+                self.assertEqual(main(self.root, ["--inbox"]), 0)
+            self.assertEqual(main(self.root, ["--report"]), 0)
+
+        self.assertIn("원문에 있는 PDF 쪽 번호", output.getvalue())
+        report = json.loads((self.data / "reports" / "2026-12-17_공고요약.json").read_bytes())
+        notice, = report["notices"]
+        self.assertEqual(notice["application"]["deadline"], "2026-12-30T18:00")
+        deadline_evidence, = notice["application"]["evidence"]
+        self.assertEqual((deadline_evidence["kind"], deadline_evidence["official_url"], deadline_evidence["pdf_page"]),
+                         ("reviewed_ocr", ORIGIN, 1))
+        rent, = notice["rent_terms"]
+        self.assertEqual(rent["complex"], "A단지")
+        self.assertEqual(rent["deposit_krw"], 100000)
+        self.assertEqual(rent["amounts"]["deposit_krw"]["evidence"]["pdf_page"], 2)
+        self.assertIsNone(rent["monthly_rent_krw"])
+        self.assertEqual(rent["amounts"]["monthly_rent_krw"], {"state": "unconfirmed", "evidence": None})
+        self.assertEqual(rent["audience_state"], "unconfirmed")
+        self.assertNotIn("987654", json.dumps(report))
+        with closing(open_database(self.data)) as database:
+            self.assertEqual(database.execute("SELECT count(*) FROM notice_attachment").fetchone()[0], 1)
+            result, = database.execute("SELECT result_json FROM pdf_extraction").fetchone()
+            self.assertEqual(json.loads(result)["rent_terms"], [])
 
     def test_inbox_terminal_registers_pending_file_and_reuses_it_on_retry(self):
         config = self.root / "config"

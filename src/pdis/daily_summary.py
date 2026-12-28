@@ -14,6 +14,7 @@ from pdis.collection_settings import REGION_CODES, REGION_NAMES, CollectionSetti
 from pdis.housing.notice_identity import notice_key
 from pdis.housing.pdf_notice import PARSER_VERSION, parse_pdf
 from pdis.housing.sources.public_api import NoticeRecord
+from pdis.ocr_approval import apply_approval, read_approval
 from pdis.public_notices import recruitment
 from pdis.storage.database import report
 from pdis.storage.raw import read_raw
@@ -122,6 +123,16 @@ def load_notices(database: sqlite3.Connection, settings: CollectionSettings) -> 
                 group.pdf_error = True
                 continue
         if path.is_file() and all(existing != path for existing, _ in group.pdfs):
+            if relevant and result.get("text_pages") == 0:
+                try:
+                    approval = read_approval(settings.data_dir, row["raw_sha256"])
+                    if (approval and approval["archive_folder"] == folder.as_posix()
+                            and approval["official_url"] == row["origin_url"]
+                            and (approval["official_url"] or "") == group.url):
+                        read_raw(settings.data_dir, row["raw_sha256"], relative_path=row["relative_path"])
+                        result = apply_approval(result, approval)
+                except (ValueError, OSError, RuntimeError, KeyError, TypeError):
+                    group.pdf_error = True
             group.pdfs.append((path, {**result, "raw_sha256": row["raw_sha256"]}))
         elif not path.is_file():
             group.pdf_error = True
@@ -172,8 +183,23 @@ def pdf_details(path: Path, result: dict, folder: Path, url: str, state: str) ->
     filename = relative_pdf(path, folder)
 
     def evidence(row: dict) -> dict:
-        return {"kind": "pdf", "official_url": url or None, "pdf_path": filename,
+        return {"kind": "reviewed_ocr" if row.get("reviewed_ocr") else "pdf",
+                "official_url": url or None, "pdf_path": filename,
                 "pdf_page": row["page"], "table": row.get("table"), "row": row.get("row")}
+
+    def rent_term(row: dict) -> dict:
+        term = {"complex": row["complex"] or None, "unit_type": row["unit_type"],
+                "audience": row["audience"] or None, "audience_state": "available" if row["audience"] else "unconfirmed",
+                "deposit_krw": row["deposit_krw"], "monthly_rent_krw": row["monthly_rent_krw"],
+                "evidence": evidence(row)}
+        if row.get("reviewed_ocr"):
+            pages = row["field_pages"]
+            term["amounts"] = {
+                key: {"state": "available", "evidence": evidence({**row, "page": pages[key]})}
+                if key in pages else {"state": "unconfirmed", "evidence": None}
+                for key in ("deposit_krw", "monthly_rent_krw")
+            }
+        return term
 
     return {
         "state": state, "official_url": url or None, "pdf_path": filename,
@@ -182,12 +208,7 @@ def pdf_details(path: Path, result: dict, folder: Path, url: str, state: str) ->
             {"start": row["start"], "end": row["end"], "daily_hours": bool(row.get("daily_hours")),
              "evidence": evidence(row)} for row in result.get("application_windows", [])
         ],
-        "rent_terms": [
-            {"complex": row["complex"] or None, "unit_type": row["unit_type"],
-             "audience": row["audience"] or None, "audience_state": "available" if row["audience"] else "unconfirmed",
-             "deposit_krw": row["deposit_krw"], "monthly_rent_krw": row["monthly_rent_krw"],
-             "evidence": evidence(row)} for row in result.get("rent_terms", [])
-        ],
+        "rent_terms": [rent_term(row) for row in result.get("rent_terms", [])],
         "rent_terms_deferred_evidence": [evidence({"page": page})
                                          for page in result.get("rent_terms_deferred_pages", [])],
     }
@@ -209,7 +230,10 @@ def show_pdf(lines: list[str], path: Path, result: dict, folder: Path) -> None:
     lines.extend(["", pdf_link(path, folder), ""])
     for window in result.get("application_windows", []):
         clock = " · 일일 접수시간 적용" if window.get("daily_hours") else ""
-        lines.append(f"- 접수 {window['start'].replace('T', ' ')} ~ **{window['end'].replace('T', ' ')}** "
+        label = f"접수 {window['start'].replace('T', ' ')} ~" if window["start"] else "접수 마감"
+        if window.get("reviewed_ocr"):
+            clock += " · 원문 대조 승인"
+        lines.append(f"- {label} **{window['end'].replace('T', ' ')}** "
                      f"· {pdf_link(path, folder, window['page'])}{clock}")
     terms = result.get("rent_terms", [])
     if not terms:
@@ -222,9 +246,16 @@ def show_pdf(lines: list[str], path: Path, result: dict, folder: Path) -> None:
         return
     lines.extend(["", "| 단지 | 주택형 | 공급대상·적용 구분 | 보증금(원) | 월세(원) | 근거 |", "|---|---|---|---:|---:|---|"])
     for term in terms:
+        deposit, rent = (f"{term[key]:,}" if term[key] is not None else "미확인"
+                         for key in ("deposit_krw", "monthly_rent_krw"))
+        if term.get("reviewed_ocr"):
+            links = " · ".join(f"{label} {pdf_link(path, folder, term['field_pages'][key])}"
+                               for key, label in (("deposit_krw", "보증금"), ("monthly_rent_krw", "월세"))
+                               if key in term["field_pages"])
+        else:
+            links = pdf_link(path, folder, term["page"])
         lines.append(f"| {clean(term['complex']) or '공고 내 단지'} | {clean(term['unit_type'])} | "
-                     f"{clean(term['audience']) or '확인 필요'} | {term['deposit_krw']:,} | "
-                     f"{term['monthly_rent_krw']:,} | {pdf_link(path, folder, term['page'])} |")
+                     f"{clean(term['audience']) or '확인 필요'} | {deposit} | {rent} | {links} |")
 
 
 def api_date(notice: SummaryNotice, key: str) -> str:
@@ -430,7 +461,8 @@ def reviewed_supply_type(notice: dict, document: dict, review: dict, group: dict
     else:
         windows = [window for window in document["application_windows"]
                    if window["evidence"]["pdf_page"] in application["pages"]]
-        application_value = ({"start": windows[0]["start"], "deadline": windows[0]["end"]}
+        application_value = ({"start": windows[0]["start"], "deadline": windows[0]["end"],
+                              **({"daily_hours": True} if windows[0].get("daily_hours") else {})}
                              if len(windows) == 1 else None)
     selections = group.get("rent_selections")
     if selections is None:
@@ -439,7 +471,8 @@ def reviewed_supply_type(notice: dict, document: dict, review: dict, group: dict
                       for unit_type in review["unit_groups"][group["track"]]]
     rent_rows = []
     for selection in selections:
-        matches = [row for row in document["rent_terms"] if row["unit_type"] == selection["unit_type"]
+        published_unit = selection.get("published_unit_type", selection["unit_type"])
+        matches = [row for row in document["rent_terms"] if row["unit_type"] == published_unit
                    and row["audience"] == selection["published_audience"] and row["evidence"]["pdf_page"] == review["rent_page"]]
         term = matches[0] if len(matches) == 1 else None
         rent_rows.append({**selection, "state": "verified_in_pdf" if term else "unconfirmed",
@@ -464,6 +497,7 @@ def reviewed_supply_type(notice: dict, document: dict, review: dict, group: dict
         "application": {"state": "verified_in_pdf" if application_value else "unconfirmed",
                         "start": application_value["start"] if application_value else None,
                         "deadline": application_value["deadline"] if application_value else None,
+                        **({"daily_hours": True} if application_value and application_value.get("daily_hours") else {}),
                         "channel": application["channel"],
                         "evidence": pdf_evidence(document, application["pages"], "pdf" if application_value else "pdf_context")},
         "rent": {"state": "verified_in_pdf" if rent_rows and all(row["state"] == "verified_in_pdf" for row in rent_rows)

@@ -46,7 +46,15 @@ robots.txt는 해당 호스트·사용자 에이전트·경로의 운영 정책�
 | 접근·조건 | REST/JSON, 포털 활용신청·키 필요. 각 명세의 이용허락 및 승인 한도를 적용한다. 웹 도구에서 관리비 화면과 Excel 버튼을 열람했다. 조회 JS와 Excel 파일 응답은 미시험. [robots](https://www.k-apt.go.kr/robots.txt) PC 응답 본문이 불완전해 파싱하지 않았다. |
 | 실측·우선순위 | 명세 확인, 업무 응답 미호출. Phase 3 **높음 / 중**. 단지코드와 공개 기준월로 검증한다. 단지 관리비·설비 데이터와 특정 차량의 등록 허용·세대별 실제 요금을 별도 근거로 관리한다. |
 
+### Phase 3 공개 파일 실측
+
+2026-12-26 KST 후속 확인에서 두 단지의 2026년 8~10월 전월세와 2~10월 매매 CSV를 국토부 공식 다운로드 각 1회로 확보했다. K-apt에서 두 단지 8월과 부천 10월의 주거전용면적별 값을 확인했다. 광명 10월은 공개 화면에서 금액이 비어 있어 미확인으로 남겼다. 반복 조회나 자동 수집을 등록하지 않았다. [실거래가 자료제공](https://rt.molit.go.kr/pt/xls/xls.do?mobileAt=v) · [K-apt 관리비 화면](https://www.k-apt.go.kr/apiinfo/goApiInfoSearch.do)
+
+2026-12-26 KST에 각 사이트의 공식 화면에서 부천 래미안부천중동과 광명역푸르지오의 2026년 9월 전월세·관리비 CSV를 각각 한 번 받았다. 국토부 전월세 내보내기에 단지명·법정동·지번·전용면적·계약일·금액이 포함됐다. K-apt의 면적별 관리비는 주거전용면적 기준으로 화면에서 확인했으며, 화면 표시와 CSV의 반올림 전 수치는 다를 수 있다. 비교 결과는 기준월과 합계의 구성 항목을 보존한다. 세대별 실제 부과액은 미확인이다. 실측은 화면의 공개 다운로드로 제한했다. 기존 robots 확인 결과는 위 표에 기록했으며 자동 수집 가능성은 재확인하지 않았다. [실거래가 자료제공](https://rt.molit.go.kr/pt/xls/xls.do?mobileAt=v) · [K-apt 관리비 화면](https://www.k-apt.go.kr/apiinfo/goApiInfoSearch.do)
+
 ## 허용된 실제 수집 테스트
+
+2026-12-26 KST에 등록된 키로 부천 원미구·광명시의 9월 전월세 및 두 K-apt 단지의 9월 관리비를 제한 조회했다. 개별사용료의 포털 Swagger 경로에 구 버전 이름이 표시되어 HTTP 400이 반환됐고, 같은 공식 명세의 현재 버전 응답 정의에서 확인한 호출로 열 개 항목을 조회했다. 관리비 API의 성공 응답은 단지 기준 항목이다. 결과 차이와 면적별 근거 부족은 비교 JSON에 기록했다. [전월세 API](https://www.data.go.kr/data/15126474/openapi.do) · [개별사용료 API](https://www.data.go.kr/data/15059469/openapi.do) · [진행 기록](PROGRESS.md)
 
 | 체크 | 결과 |
 |---|---|
@@ -148,3 +156,9 @@ robots.txt는 해당 호스트·사용자 에이전트·경로의 운영 정책�
 공식 상세정보 API 15057999는 공공데이터포털에서 활용신청이 필요하며 문서상 개발 계정 신청 가능 트래픽은 10,000이다. 기존 키로 정정공고 1건만 요청했으며 HTTP 403을 반환했다. 별도로 허용된 파일 URL이나 운영 수집 경로는 확인되지 않았다. [공식 API 명세](https://www.data.go.kr/data/15057999/openapi.do)
 
 공고 본문과 LH 행복주택 입주자격, 표준임대차계약서 및 정부24 전입신고 안내를 확인했다. 이 공고의 미혼 공동거주·두 사람 전입 허용 여부를 확정할 수 있는 공개 근거는 확인되지 않았다. [LH 입주자격](https://apply.lh.or.kr/lhapply/cm/cntnts/cntntsView.do?cntntsId=1201391&mi=1201663) · [표준임대차계약서](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110202&flSeq=171419403#page=1) · [정부24 전입신고](https://www.gov.kr/mw/AA020InfoCappView.do?CappBizCD=13100000016&Mcode=10201)
+
+## OCR 검증용 공개 스캔 표본
+
+2026-12-25 KST에 서초구 반포2동 통장 모집 공고의 상세 게시글과 PDF 첨부 경로를 `www.seocho.go.kr`의 robots.txt에서 확인했다. 첨부는 검증용으로 한 번 내려받았다. PDF는 743,296바이트, 1쪽, 텍스트 레이어 0자이며 SHA-256은 `9ac6c9b9ca45cc3c7f0c93ec5ca16c50f2ff4bf6a27247af4aef748932464815`다. 로컬 표본은 `data/ocr_review`에 보관한다. 자동 수집 소스에는 연결하지 않았다. [공식 게시글](https://www.seocho.go.kr/site/seocho/ex/bbs/DongView.do?bcIdx=407275&cbIdx=57&dongCode=v7) · [robots.txt](https://www.seocho.go.kr/robots.txt)
+
+2026-12-26 KST에는 한지붕협동조합의 공식 게시글과 이미지 CDN(`cdn.imweb.me`)의 robots.txt를 확인한 뒤, 게시자가 올린 JPG 공고 중 첫 7쪽을 각각 한 번 내려받았다. 게시글과 파일 URL·SHA-256은 `data/ocr_review/hanjibung_seongsan/source.json`에 보관한다. 검증용 표본이며 정기 수집 경로에는 연결하지 않았다. [운영기관 공고](https://www.xn--9r3bn6tz4i.kr/65/?bmode=view&idx=177069912) · [게시글 호스트 robots.txt](https://www.xn--9r3bn6tz4i.kr/robots.txt) · [CDN robots.txt](https://cdn.imweb.me/robots.txt)

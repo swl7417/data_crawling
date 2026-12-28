@@ -32,7 +32,8 @@ class DailySummaryTests(unittest.TestCase):
                  "application": "youth", "rent_audiences": {"소득 있음": "청년(소득有)", "누락": "대학생"},
                  "eligibility": [{"text": "미혼", "pages": [2]}]}
         shared = {"id": "student", "track": "일반", "audience": "대학생", "application": "youth", "supply_pages": [2],
-                  "rent_selections": [{"unit_type": "22A", "rate_band": "대학생", "published_audience": "청년(소득無)"}],
+                  "rent_selections": [{"unit_type": "22A 통합", "published_unit_type": "22A",
+                                       "rate_band": "대학생", "published_audience": "청년(소득無)"}],
                   "fact_scopes": {"income_criteria": "대학생"}, "eligibility": [{"text": "대학생", "pages": [2]}]}
         review = {"official_url": url, "locality": "소하동", "unit_groups": {"일반": ["22A"]}, "rent_page": 2,
                   "application_windows": {"youth": {"channel": "인터넷", "pages": [3]}}, "groups": [group, shared]}
@@ -61,6 +62,7 @@ class DailySummaryTests(unittest.TestCase):
         self.assertEqual(supply["application"]["deadline"], "2026-12-09T17:00")
         self.assertEqual(supply["application"]["evidence"][0]["pdf_page"], 3)
         self.assertEqual(student["rent"]["base_terms"][0]["deposit_krw"], 80)
+        self.assertEqual(student["rent"]["base_terms"][0]["unit_type"], "22A 통합")
         self.assertEqual(student["eligibility"]["income_criteria"]["value"], {"max_krw": 90})
         self.assertIsNone(supply["eligibility"]["income_criteria"]["value"])
 

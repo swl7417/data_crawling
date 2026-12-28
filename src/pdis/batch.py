@@ -14,6 +14,7 @@ from pdis.attachment_archive import AttachmentContext, archive_pdf, context_for_
 from pdis.collection_settings import REGION_NAMES, CollectionSettings, load_settings
 from pdis.daily_summary import write_daily_summary
 from pdis.gmuc_pdf import collect_gmuc
+from pdis.housing.cost_comparison import compare_sample
 from pdis.housing.notice_identity import notice_key
 from pdis.housing.sources.public_api import ODCLOUD_SOURCES, Query, SOURCES
 from pdis.pdf_inbox import pending_paths, process_inbox, title_key
@@ -243,6 +244,8 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
     documents.add_argument("--inbox", action="store_true", help="inbox의 PDF만 처리하고 확인 대기 파일을 등록합니다")
     documents.add_argument("--report", action="store_true", help="저장된 자료로 우선 지역 공고 일일 요약만 작성합니다")
     documents.add_argument("--query", nargs=2, metavar=("지역", "신청유형"), help="저장된 요약 JSON에서 공급유형을 조회합니다")
+    documents.add_argument("--compare-costs", type=Path, metavar="표본목록",
+                           help="국토부 전월세와 K-apt 관리비 표본을 오프라인으로 비교합니다")
     parser.add_argument("--rank", type=int, metavar="순위", help="요약 조회의 신청 순위")
     parser.add_argument("--from", dest="query_start", type=date.fromisoformat, metavar="YYYY-MM-DD", help="요약 조회 접수 기간 시작일")
     parser.add_argument("--to", dest="query_end", type=date.fromisoformat, metavar="YYYY-MM-DD", help="요약 조회 접수 기간 종료일")
@@ -272,6 +275,13 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         settings = load_settings(project_root / args.config, project_root, today)
+        if args.compare_costs:
+            if args.dry_run:
+                parser.error("--compare-costs와 --dry-run은 함께 사용할 수 없습니다")
+            with closing(open_database(settings.data_dir)) as database:
+                path = compare_sample(database, settings.data_dir, project_root / args.compare_costs)
+            print(f"주거비 표본 비교  {path}")
+            return 0
         if args.report:
             if args.dry_run:
                 parser.error("--report와 --dry-run은 함께 사용할 수 없습니다")
@@ -315,7 +325,10 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
         print("\n수집을 중단했습니다.", file=sys.stderr)
         return 130
     except ValueError as error:
-        label = "PDF 처리 오류" if pdf_mode else "요약 조회 오류" if args.query else "설정 오류"
+        if args.compare_costs:
+            label = "주거비 비교 오류"
+        else:
+            label = "PDF 처리 오류" if pdf_mode else "요약 조회 오류" if args.query else "설정 오류"
         print(f"{label} | {error}", file=sys.stderr)
         return 1
     except (OSError, sqlite3.Error) as error:
