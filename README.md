@@ -108,6 +108,31 @@ python run_collection.py --compare-costs data/market_samples/2026-08_to_10/sampl
 
 관리비는 먼저 같은 단지·같은 발생월의 구성 항목과 단지 총액을 대조한다. 세대별 부과액과 API가 같은 기준으로 제공하지 않는 면적별 값은 미확인으로 둔다.
 
+## 부천·광명 수기 매물 등록
+
+아래 열을 가진 CSV(UTF-8 또는 Excel 기본 형식 CP949)를 `data/inbox/listings.csv` 같은 로컬 경로에 저장한다. 다음 예는 입력 형식 설명용이다.
+
+```csv
+listing_id,district,complex_name,lot,build_year,exclusive_area_m2,deposit_krw,monthly_rent_krw,posted_on,checked_on,source_url
+example-01,경기도 부천시 원미구 예시동,예시아파트,123-1,2015,59.98,200000000,1000000,2026-09-10,2026-09-12,https://example.test/list/1
+```
+
+매물을 다시 확인할 때 같은 `listing_id`를 쓴다. 같은 내용의 재등록은 건너뛰며, 확인일이 가장 최근인 내용을 조회한다. 같은 확인일에 정정 내용을 넣으면 마지막 등록을 표시하고 등록 결과의 `corrected`에 알린다. 미래 확인일이나, 한 파일에서 ID와 확인일이 같은데 내용이 다른 행은 거부한다. `listing_id`, `district`, `complex_name`, `checked_on`은 필수다. 모르는 값은 비워 두며 명시한 0원은 그대로 보존한다. 원문 링크는 출처로 저장한다.
+
+```powershell
+python run_collection.py --import-listings data/inbox/listings.csv
+python run_collection.py --listings --listing-city 부천
+python run_collection.py --listings --market-sample data/market_samples/2026-08_to_10/listing-references.json
+python run_collection.py --cancel-listing example-01 2026-09-12
+python run_collection.py --restore-listing example-01 2026-09-12
+```
+
+`--cancel-listing`은 확인일을 잘못 넣은 기록을 조회에서 제외한다. 원본과 기록은 남고, 같은 ID의 이전 기록이 있으면 그 기록이 다시 표시된다. 취소된 내용과 같은 행을 다시 가져와도 취소 상태가 유지되며, 건너뛴 행은 등록 결과의 `skipped_cancelled`에 표시한다. `--restore-listing`은 그 확인일의 취소를 모두 되돌리고 마지막 등록 내용을 `current`에 보여준다. 마지막 내용이 오타였다면 복원한 뒤 올바른 CSV를 다시 등록한다. 확인일이 같더라도 값이 달라진 정정 행은 등록할 수 있다.
+
+`--listing-city`를 생략하면 부천·광명을 함께 조회한다. 래미안부천중동·광명역푸르지오의 보관 표본을 연결한 `listing-references.json`은 이 PC의 로컬 자료에 있다. 매물 확인일 기준으로 동일 단지·전용면적의 과거 90일 전월세 거래와 관리비 참고값을 연결한다. 관리비는 매물 확인일까지 공개된 것이 확인된 자료 중 같은 단지·전용면적의 가장 최근 발생월 값을 쓴다. 확인월부터 3개월 전까지 살펴보며, 적용 가능한 근거가 없으면 관리비와 월 합계가 미확인으로 남는다. 사용한 달은 `monthly_cost.management_month`, 공개 근거는 `management_fee.reference.publication`에 표시한다. `basis`가 `published_on`이면 K-apt 공개일, `observed_on`이면 자료를 받아 확인한 날이다. 공개일을 모르는 관리비는 확인한 날 이후의 매물에만 쓴다. 확인한 날은 아래 검토 JSON에서만 읽으며 표본 목록의 `reviewed_on`은 근거로 쓰지 않는다. 공개 근거를 추가하려면 표본 목록의 해당 관리비 항목에 검토 JSON 경로와 해시를 `publication_review.file`과 `publication_review.sha256`으로 등록한다. 검토 JSON의 `complex`에는 단지명(`name`)과 주소(`legal_address`), `web_publication`에는 발생월(`occurrence_month`), 공개일(`published_on`), 공식 K-apt 링크(`official_url`)를 기록한다. 공개일을 모르면 `web_publication` 대신 자료를 실제로 확인한 날(`observed_on_kst`)과 `months` 목록을 적는다. `months`의 각 항목에는 발생월(`occurrence_month`)과 그 달 관리비 CSV의 해시(`web.evidence.sha256`)를 적으며, 표본 목록의 `kapt_csv.sha256`과 같아야 인정한다. 등록한 근거 파일이 없거나 해시가 다르면 오류로 중단한다. 전월세의 `period.fully_searched`가 `false`이면 90일 중 자료가 없는 기간이 있다. 전 기간을 조회했고 거래가 없으면 `no_transactions`다. 매매 참고값에는 매매 CSV를 받을 때 실제로 선택한 단지의 범위를 표본 목록에 보존해야 한다. 해당 매매 항목의 `complex_scope`에 `complex_name`, `legal_district`, `lot`, `build_year`를 적는다. 검증 자료가 부족하면 미확인으로 표시한다.
+
+`conditions`에는 전용면적 33.06㎡ 초과, 보증금 2억 원 이하, 매매가 대비 보증금 등급(65% 이하 최우선, 70% 이하 우선 검토, 75% 이하 주의, 초과 비추천)을 표시한다. 면적이나 보증금이 기준을 벗어나면 `부적합`이다. 역 도보, 주차, 권리관계, 반환보증은 확인하지 않으므로 기준을 충족해도 `미확인`으로 둔다. 조건에 맞지 않는 매물도 저장과 조회에서 제외하지 않는다.
+
 ## 개별 명령
 
 HUG 공개 파일 가져오기, 저장된 파일 재생, 특정 날짜 전체 실행 조회는 기존 개별 명령을 사용한다.

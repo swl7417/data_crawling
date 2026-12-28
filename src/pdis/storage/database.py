@@ -6,7 +6,7 @@ from pdis.housing.sources import hug
 from pdis.housing.sources.public_api import SOURCES
 
 KST = timezone(timedelta(hours=9), "KST")
-MIGRATIONS = ("schema.sql", "migration_2.sql", "migration_3.sql", "migration_4.sql")
+MIGRATIONS = ("schema.sql", "migration_2.sql", "migration_3.sql", "migration_4.sql", "migration_5.sql")
 SCHEMA_VERSION = len(MIGRATIONS)
 RUN_QUERY = """
     SELECT r.id, r.source_code, s.provider, s.dataset_url, r.mode, r.parent_run_id,

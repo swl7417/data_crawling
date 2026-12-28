@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from pdis.batch import main
 from pdis.housing.cost_comparison import (
-    RENT_COLUMNS, SALE_COLUMNS, compare_transaction, identity, period_covered, sale_coverage, sale_reference,
+    RENT_COLUMNS, SALE_COLUMNS, compare_transaction, export_coverage, identity, period_covered, sale_reference,
 )
 from pdis.storage.database import open_database
 
@@ -140,12 +140,13 @@ class CostComparisonTests(unittest.TestCase):
         gap = (history[0], history[1], date(2026, 2, 27))
         self.assertFalse(period_covered(LEASE["시군구"], date(2025, 9, 30), day, [recent, gap]))
 
-    def test_sale_coverage_ignores_exports_with_unknown_or_narrowed_conditions(self):
+    def test_export_coverage_ignores_exports_with_unknown_or_narrowed_conditions(self):
         period = "2026-03-01 ~ 2026-09-30"
-        self.assertEqual(sale_coverage(molit_csv([], SALE_COLUMNS, "매매", period)),
+        self.assertEqual(export_coverage(molit_csv([], SALE_COLUMNS, "매매", period), "매매"),
                          (("표본도", "표본시", "가동"), date(2026, 3, 1), date(2026, 9, 30)))
-        self.assertIsNone(sale_coverage(molit_csv([], SALE_COLUMNS, "매매", period, area="60㎡이하")))
-        self.assertIsNone(sale_coverage(molit_csv([], SALE_COLUMNS, "매매", "미확인")))
+        self.assertIsNone(export_coverage(molit_csv([], SALE_COLUMNS, "매매", period, area="60㎡이하"), "매매"))
+        self.assertIsNone(export_coverage(molit_csv([], SALE_COLUMNS, "매매", "미확인"), "매매"))
+        self.assertIsNone(export_coverage(molit_csv([], RENT_COLUMNS, "전월세", period), "매매"))
 
 
 class CompareCostsCommandTests(unittest.TestCase):
@@ -212,6 +213,24 @@ class CompareCostsCommandTests(unittest.TestCase):
         self.assertEqual(self.run_command()[0], 1)
         self.assertEqual(self.output.read_bytes(), previous)
         self.assertEqual(self.raw_count(), 3)
+
+    def test_command_does_not_borrow_the_searched_period_of_another_complex(self):
+        self.write_sample()
+        path = self.sample / "sample.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        other = {**SALE, "단지명": "같은동 다른단지", "번지": "2"}
+        files = {"long.csv": ([other], "2026-03-01 ~ 2026-09-30"),
+                 "short.csv": ([SALE, {**SALE, "NO": "2", "계약일": "2"}], "2026-08-01 ~ 2026-09-30")}
+        manifest["sale_exports"] = []
+        for name, (rows, period) in files.items():
+            content = molit_csv(rows, SALE_COLUMNS, "매매", period)
+            (self.sample / name).write_bytes(content)
+            manifest["sale_exports"].append({"file": name, "sha256": sha256(content).hexdigest()})
+        path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_command(), (0, ""))
+        row, = json.loads(self.output.read_bytes())["transactions"]
+        self.assertEqual(row["sale_reference"]["reason"], "sale_period_unconfirmed")
+        self.assertIsNone(row["sale_reference"]["deposit_to_price_percent"])
 
     def test_command_separates_a_normal_empty_export_from_an_unreadable_one(self):
         self.write_sample(leases=())

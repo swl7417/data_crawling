@@ -3,10 +3,12 @@ import io
 import json
 import re
 from calendar import monthrange
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pdis.daily_summary import write_report_file
 from pdis.storage.database import register_raw
@@ -40,18 +42,18 @@ def transaction_csv(content: bytes, required: set[str]):
         yield row
 
 
-def sale_coverage(content: bytes) -> tuple[tuple[str, ...], date, date] | None:
-    """Return the district and contract dates that an unrestricted sale export was searched for."""
+def export_coverage(content: bytes, kind: str) -> tuple[tuple[str, ...], date, date] | None:
+    """Return the district and contract dates that an unrestricted export was searched for."""
     conditions = {}
     for row in csv.reader(io.StringIO(decode_csv(content), newline="")):
-        if SALE_COLUMNS.issubset(row):
+        if TRANSACTION_COLUMNS.issubset(row):
             break
         name, separator, value = "".join(row).partition(" : ")
         if separator:
             conditions[name.strip()] = value.strip()
     period = re.fullmatch(r"(\d{4}-\d{2}-\d{2}) ~ (\d{4}-\d{2}-\d{2})", conditions.get("계약일자", ""))
     region = [conditions.get(name, "") for name in ("시도", "시군구", "읍면동")]
-    if (not period or not all(region) or conditions.get("실거래구분") != "아파트(매매)"
+    if (not period or not all(region) or conditions.get("실거래구분") != f"아파트({kind})"
             or conditions.get("면적") != "전체" or conditions.get("금액선택") != "전체"):
         return None
     district = tuple(" ".join(part for part in region if part != "전체").split())
@@ -107,6 +109,23 @@ def identity(name: str, district: str, lot: str, year: str) -> tuple[str, str, s
     if all(part.strip() for part in (name, district, lot)) and re.fullmatch(r"[0-9]{4}", year):
         return ("".join(name.split()), " ".join(district.split()), lot.strip(), year)
     return None
+
+
+def row_identity(row: dict) -> tuple[str, str, str, str] | None:
+    return identity(row["단지명"], row["시군구"], row["번지"], row["건축년도"])
+
+
+def covered_complexes(entry: dict, rows: list[dict], searched: tuple) -> set[tuple]:
+    """An export can be narrowed to one complex without saying so, so only listed or reviewed complexes count."""
+    found = {row_identity(row) for row in rows}
+    if scope := entry.get("complex_scope"):
+        key = identity(scope["complex_name"], scope["legal_district"], scope["lot"], scope["build_year"])
+        district = tuple(scope["legal_district"].split())
+        if (key is None or district[:len(searched[0])] != searched[0] or not found <= {key}
+                or any(not searched[1] <= transaction_date(row) <= searched[2] for row in rows)):
+            raise ValueError("국토부 CSV가 확인한 단지 또는 조회 기간 범위와 다릅니다")
+        return {key}
+    return found - {None}
 
 
 def transaction_date(row: dict) -> date:
@@ -166,12 +185,24 @@ def sale_reference(
 def compare_transaction(
     row: dict, source: dict, complexes: list[dict], sales: list[tuple[dict, dict]] | None = None,
     *, extend_sale_lookback: bool = False, sale_periods: list[tuple] = (),
+    amounts_krw: tuple[int | None, int | None] | None = None, management_lag_months: int = 0,
 ) -> dict:
     day = transaction_date(row)
     key = identity(row["단지명"], row["시군구"], row["번지"], row["건축년도"])
     area = area_key(row["전용면적(㎡)"])
     matches = [entry for entry in complexes if key and key == entry["identity"]]
     same_month = [entry for entry in matches if entry["management_month"] == day.strftime("%Y-%m")]
+    month_reason = "management_month_unconfirmed"
+    if management_lag_months:
+        oldest = months_before(day, management_lag_months).strftime("%Y-%m")
+        recent = [entry for entry in matches if oldest <= entry["management_month"] <= day.strftime("%Y-%m")]
+        matching_area = [entry for entry in recent if any(area_key(fee["area_m2"]) == area for fee in entry["amounts"])]
+        published = [entry for entry in (matching_area or recent)
+                     if entry.get("publication") and entry["publication"]["available_on"] <= day.isoformat()]
+        if recent and not published:
+            month_reason = "management_publication_unconfirmed"
+        newest = max((entry["management_month"] for entry in published), default=None)
+        same_month = [entry for entry in published if entry["management_month"] == newest]
     identities = {(entry["kapt_name"], entry["kapt_address"], entry["approval_year"]) for entry in matches}
     match = (same_month or matches)[0] if len(identities) == 1 and len(same_month) <= 1 else None
     management = None
@@ -180,17 +211,21 @@ def compare_transaction(
     elif area is None:
         reason = "exclusive_area_unconfirmed"
     elif not same_month:
-        reason = "management_month_unconfirmed"
+        reason = month_reason
     else:
         fees = [fee for fee in match["amounts"] if area_key(fee["area_m2"]) == area]
         if (len(fees) == 1 and match["area_basis"] == "주거전용면적 기준"
                 and type(fees[0].get("published_total_krw")) is int and fees[0]["published_total_krw"] >= 0):
             management = {**fees[0], "month": match["management_month"], "kind": "complex_area_reference",
                           "source": match["source"]}
+            if management_lag_months:
+                management["publication"] = match["publication"]
             reason = None
         else:
             reason = "exclusive_area_fee_unconfirmed"
-    monthly_rent = won(row["월세금(만원)"])
+    deposit, monthly_rent = amounts_krw if amounts_krw is not None else (
+        won(row["보증금(만원)"]), won(row["월세금(만원)"]),
+    )
     monthly_cost = None
     monthly_cost_reason = reason
     if management is not None:
@@ -198,7 +233,6 @@ def compare_transaction(
             monthly_cost_reason = "monthly_rent_unconfirmed"
         else:
             monthly_cost = monthly_rent + management["published_total_krw"]
-    deposit = won(row["보증금(만원)"])
     result = {
         "complex_name": row["단지명"], "legal_district": row["시군구"], "lot": row["번지"],
         "exclusive_area_m2": row["전용면적(㎡)"], "contract_date": day.isoformat(),
@@ -221,7 +255,65 @@ def compare_transaction(
     return result
 
 
-def compare_sample(database, data_dir: Path, manifest_path: Path) -> Path:
+@dataclass
+class MarketSample:
+    reviewed_complexes: list[dict]
+    rents: list[tuple[dict, dict]]
+    sales: list[tuple[dict, dict]] | None
+    sale_periods: dict[tuple, list[tuple]]
+    rent_periods: dict[tuple, list[tuple]]
+    extend_sale_lookback: bool
+    review: dict
+    artifacts: dict[str, tuple[str, int]]
+
+
+def reviewed_publication(entry: dict, content: bytes) -> dict | None:
+    """Read when a fee was public from a review of the same complex and fee month.
+
+    The publication date comes first. Without one, the day the reviewer held this exact fee file is an upper bound.
+    """
+    try:
+        review = json.loads(content.decode("utf-8-sig"))
+        complex_info = review["complex"]
+        if (complex_info["name"], complex_info["legal_address"]) != (entry["kapt_name"], entry["kapt_address"]):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return published_publication(entry, review) or observed_publication(entry, review)
+
+
+def published_publication(entry: dict, review: dict) -> dict | None:
+    try:
+        publication = review["web_publication"]
+        published_on = date.fromisoformat(publication["published_on"]).isoformat()
+        official_url = publication["official_url"]
+        url = urlsplit(official_url)
+        month = entry["management_month"]
+        if publication["occurrence_month"] != month or published_on[:7] < month:
+            return None
+        if (url.scheme, url.netloc) != ("https", "www.k-apt.go.kr"):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"basis": "published_on", "available_on": published_on, "published_on": published_on,
+            "official_url": official_url}
+
+
+def observed_publication(entry: dict, review: dict) -> dict | None:
+    try:
+        observed_on = date.fromisoformat(review["observed_on_kst"]).isoformat()
+        month = entry["management_month"]
+        digest = entry["kapt_csv"]["sha256"]
+        held = any(item["occurrence_month"] == month and item["web"]["evidence"]["sha256"] == digest
+                   for item in review["months"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not held or observed_on[:7] < month:
+        return None
+    return {"basis": "observed_on", "available_on": observed_on}
+
+
+def load_market_sample(data_dir: Path, manifest_path: Path, *, require_sale_scope: bool = False) -> MarketSample:
     data_dir = data_dir.resolve()
     manifest_path = manifest_path.resolve()
     if not manifest_path.is_relative_to(data_dir):
@@ -243,30 +335,60 @@ def compare_sample(database, data_dir: Path, manifest_path: Path) -> Path:
             content, evidence = source(entry["kapt_csv"], KAPT_URL)
             check_reviewed_fees(entry, content)
             key = identity(entry["rent_name"], entry["rent_legal_district"], entry["lot"], entry["approval_year"])
-            complexes.append({**entry, "identity": key, "source": evidence})
+            publication = None
+            if spec := entry.get("publication_review"):
+                try:
+                    review_content, review_evidence = source(spec, KAPT_URL)
+                except OSError:
+                    raise ValueError("K-apt 공개 근거 파일이 없거나 기록된 해시와 다릅니다 | "
+                                     f"{entry['kapt_name']} {entry['management_month']}") from None
+                if reviewed := reviewed_publication(entry, review_content):
+                    publication = {**review_evidence, **reviewed}
+            complexes.append({**entry, "identity": key, "source": evidence, "publication": publication})
         sales = None
-        coverage = []
+        sale_periods = {}
+        rent_periods = {}
         history = manifest.get("sale_history_exports", [])
         if "sale_exports" in manifest:
             sales = []
             for entry in [*manifest["sale_exports"], *history]:
                 content, evidence = source(entry, RENT_URL)
-                sales.extend((row, evidence) for row in transaction_csv(content, SALE_COLUMNS))
-                if searched := sale_coverage(content):
-                    coverage.append(searched)
-        rows = []
+                sale_rows = list(transaction_csv(content, SALE_COLUMNS))
+                searched = export_coverage(content, "매매")
+                scope = entry.get("complex_scope")
+                if require_sale_scope and (not scope or searched is None):
+                    continue
+                if searched is not None:
+                    for key in covered_complexes(entry, sale_rows, searched):
+                        sale_periods.setdefault(key, []).append(searched)
+                    if require_sale_scope:
+                        evidence = {**evidence, "complex_scope": scope, "searched_period": {
+                            "start": searched[1].isoformat(), "end": searched[2].isoformat(),
+                        }}
+                sales.extend((row, evidence) for row in sale_rows)
+        rents = []
         for entry in manifest["rent_exports"]:
             content, evidence = source(entry, RENT_URL)
-            rows.extend(compare_transaction(row, evidence, complexes, sales, extend_sale_lookback=bool(history),
-                                            sale_periods=coverage)
-                        for row in rent_csv(content)
-                        if row["주택유형"] == "아파트")
+            rent_rows = [row for row in rent_csv(content) if row["주택유형"] == "아파트"]
+            rents.extend((row, evidence) for row in rent_rows)
+            if searched := export_coverage(content, "전월세"):
+                for key in covered_complexes(entry, rent_rows, searched):
+                    rent_periods.setdefault(key, []).append(searched)
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("비교 표본 목록 또는 거래 행의 필수 항목을 확인하세요") from error
 
-    payload = {"schema_version": 1,
-               "review": {"file": manifest_path.relative_to(data_dir).as_posix(),
-                          "sha256": sha256(manifest_bytes).hexdigest(), "date": manifest.get("reviewed_on")},
+    review = {"file": manifest_path.relative_to(data_dir).as_posix(),
+              "sha256": sha256(manifest_bytes).hexdigest(), "date": manifest.get("reviewed_on")}
+    return MarketSample(complexes, rents, sales, sale_periods, rent_periods, bool(history), review, artifacts)
+
+
+def compare_sample(database, data_dir: Path, manifest_path: Path) -> Path:
+    sample = load_market_sample(data_dir, manifest_path)
+    rows = [compare_transaction(row, evidence, sample.reviewed_complexes, sample.sales,
+                                extend_sale_lookback=sample.extend_sale_lookback,
+                                sale_periods=sample.sale_periods.get(row_identity(row), []))
+            for row, evidence in sample.rents]
+    payload = {"schema_version": 1, "review": sample.review,
                "transactions": rows,
                "management_reference_count": sum(row["management_fee"]["state"] == "reference" for row in rows)}
     output = manifest_path.with_name("comparison.json")
@@ -274,7 +396,7 @@ def compare_sample(database, data_dir: Path, manifest_path: Path) -> Path:
         raise ValueError("표본 목록 이름에는 comparison.json을 사용할 수 없습니다")
     with database:
         database.execute("BEGIN IMMEDIATE")
-        for digest, (path, size) in artifacts.items():
+        for digest, (path, size) in sample.artifacts.items():
             existing = database.execute("SELECT relative_path FROM raw_artifact WHERE sha256 = ?", (digest,)).fetchone()
             if existing is not None:
                 read_raw(data_dir, digest, relative_path=existing[0])

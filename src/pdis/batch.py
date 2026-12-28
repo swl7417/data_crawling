@@ -14,7 +14,8 @@ from pdis.attachment_archive import AttachmentContext, archive_pdf, context_for_
 from pdis.collection_settings import REGION_NAMES, CollectionSettings, load_settings
 from pdis.daily_summary import write_daily_summary
 from pdis.gmuc_pdf import collect_gmuc
-from pdis.housing.cost_comparison import compare_sample
+from pdis.housing.cost_comparison import compare_sample, load_market_sample
+from pdis.housing.manual_listings import cancel_listing, import_listings, list_listings, restore_listing
 from pdis.housing.notice_identity import notice_key
 from pdis.housing.sources.public_api import ODCLOUD_SOURCES, Query, SOURCES
 from pdis.pdf_inbox import pending_paths, process_inbox, title_key
@@ -246,6 +247,15 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
     documents.add_argument("--query", nargs=2, metavar=("지역", "신청유형"), help="저장된 요약 JSON에서 공급유형을 조회합니다")
     documents.add_argument("--compare-costs", type=Path, metavar="표본목록",
                            help="국토부 전월세와 K-apt 관리비 표본을 오프라인으로 비교합니다")
+    documents.add_argument("--import-listings", type=Path, metavar="매물CSV",
+                           help="부천·광명 수기 매물 CSV를 로컬 저장소에 등록합니다")
+    documents.add_argument("--cancel-listing", nargs=2, metavar=("매물ID", "확인일"),
+                           help="잘못 등록한 확인일의 매물 기록을 조회에서 제외합니다")
+    documents.add_argument("--restore-listing", nargs=2, metavar=("매물ID", "확인일"),
+                           help="취소한 매물 기록을 다시 조회되게 합니다")
+    documents.add_argument("--listings", action="store_true", help="로컬 수기 매물을 조회합니다")
+    parser.add_argument("--listing-city", choices=("부천", "부천시", "광명", "광명시"), help="매물 조회 지역")
+    parser.add_argument("--market-sample", type=Path, metavar="표본목록", help="매물 조회에 연결할 검증 자료")
     parser.add_argument("--rank", type=int, metavar="순위", help="요약 조회의 신청 순위")
     parser.add_argument("--from", dest="query_start", type=date.fromisoformat, metavar="YYYY-MM-DD", help="요약 조회 접수 기간 시작일")
     parser.add_argument("--to", dest="query_end", type=date.fromisoformat, metavar="YYYY-MM-DD", help="요약 조회 접수 기간 종료일")
@@ -264,6 +274,11 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
         parser.error("요약 조회 옵션에는 --query가 필요합니다")
     if args.query and (args.dry_run or (args.rank is not None and args.rank < 1)):
         parser.error("--query는 --dry-run과 함께 사용할 수 없으며 순위는 1 이상이어야 합니다")
+    if not args.listings and (args.listing_city or args.market_sample):
+        parser.error("--listing-city 및 --market-sample은 --listings와 함께 사용하세요")
+    listing_mode = args.import_listings or args.listings or args.cancel_listing or args.restore_listing
+    if listing_mode and args.dry_run:
+        parser.error("수기 매물 등록과 조회에는 --dry-run을 사용할 수 없습니다")
     today = datetime.now(KST).date()
     try:
         if args.query:
@@ -275,6 +290,21 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         settings = load_settings(project_root / args.config, project_root, today)
+        if listing_mode:
+            market = (load_market_sample(settings.data_dir, project_root / args.market_sample, require_sale_scope=True)
+                      if args.market_sample else None)
+            city = f"{args.listing_city.removesuffix('시')}시" if args.listing_city else ""
+            with closing(open_database(settings.data_dir)) as database:
+                if args.import_listings:
+                    result = import_listings(database, settings.data_dir, project_root / args.import_listings, today)
+                elif args.cancel_listing:
+                    result = cancel_listing(database, *args.cancel_listing)
+                elif args.restore_listing:
+                    result = restore_listing(database, *args.restore_listing)
+                else:
+                    result = list_listings(database, settings.data_dir, city, market)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         if args.compare_costs:
             if args.dry_run:
                 parser.error("--compare-costs와 --dry-run은 함께 사용할 수 없습니다")
@@ -327,6 +357,8 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
     except ValueError as error:
         if args.compare_costs:
             label = "주거비 비교 오류"
+        elif listing_mode:
+            label = "수기 매물 처리 오류"
         else:
             label = "PDF 처리 오류" if pdf_mode else "요약 조회 오류" if args.query else "설정 오류"
         print(f"{label} | {error}", file=sys.stderr)

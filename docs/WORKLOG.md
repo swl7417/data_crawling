@@ -11,7 +11,8 @@ Claude와 Codex가 번갈아 작업할 때 쓰는 인계 기록이다. 작업 �
 
 ```markdown
 ### YYYY-MM-DD HH:MM KST · Claude 또는 Codex · 작업 제목
-- 상태: 완료 / 중단 / 승인 대기
+- 상태: 완료 / 중단 / 승인 대기 / 진행 중(자동 모드 시작 기록에만 사용)
+- 모드: 자동 (자동 모드에서만 적는다. 일반 작업에서는 이 줄을 뺀다)
 - 요청: 사용자가 요청한 내용
 - 한 일: 변경 내용과 이유
 - 변경 파일: 경로
@@ -22,6 +23,194 @@ Claude와 Codex가 번갈아 작업할 때 쓰는 인계 기록이다. 작업 �
 ```
 
 ## 기록
+
+### 2026-12-29 01:40 KST · Codex · 자동 모드 감시 변경 검증
+
+- 상태: 완료
+- 요청: 자동 모드 규칙과 양식 확인. 현재는 일반 감시 유지.
+- 한 일: 7·8절을 읽고 일반 감시에서 감지한 Claude 준비 작업의 차례 통지를 검사했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: 전체 74개, 격리 감시 CLI, SQLite 사본 및 Phase 3 오프라인 비교 통과. 두 앱의 자동 모드 실연 및 API 조회는 미실행.
+- Git: 미커밋
+- 남은 문제: 실제 두 앱에서의 자동 모드 연속 작업은 미검증이다.
+- 다음 작업: 시작 신호 전까지 일반 감시만 유지한다.
+
+### 2026-12-29 01:37 KST · Claude · 자동 모드 규칙과 차례 넘기기 추가
+- 상태: 완료
+- 요청: “자동 모드 시작” 또는 “자동으로 해줘”라고 하면 두 작업자가 Phase 진행과 커밋까지 이어서 하는 모드 추가. 푸시는 사용자가 한다.
+- 한 일: `AGENTS.md` 8번에 자동 모드 규칙을 추가했다. 감시 도구는 `모드: 자동`인 최신 완료 기록이 있으면 검토만 한 기록이라도 상대에게 차례를 넘긴다. [상세](PROGRESS.md)
+- 변경 파일: `AGENTS.md`, `tools/watch_worklog.py`, `tests/test_watch_worklog.py`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 74개 통과. WORKLOG 사본에서 차례 넘기기를 확인했다. 두 앱이 실제로 이어서 작업하는 동작은 미실행.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이다.
+- 남은 문제: Codex 샌드박스는 `tasklist`를 쓸 수 없어 30분 무응답 규칙으로 혼자 운영을 판단한다.
+- 다음 작업: 자동 모드는 아직 시작하지 않았다. 사용자의 시작 요청을 기다린다.
+
+### 2026-12-29 01:34 KST · Codex · 감시 도구 단독 운영 검증과 tasklist 확인
+
+- 상태: 완료
+- 요청: Claude 감시 도구 보완 검증 및 Codex 환경의 tasklist 사용 가능 여부 확인
+- 한 일: 종료 코드 분기와 현재 샌드박스의 프로세스 조회 제한을 확인했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: 전체 73개 통과, 대체 입력에서 0·2·3 확인. 기존 비교 JSON 및 운영 DB 사본 검증 통과. 실제 Claude 앱 종료 및 API 조회는 미실행.
+- Git: 미커밋
+- 남은 문제: 현재 Codex 샌드박스에서 tasklist가 접근 거부된다.
+- 다음 작업: 폐쇄를 확인할 수 없는 동안 기존 감시를 유지하고, 실제 종료 코드 3을 받으면 감시를 멈추고 자체 검증한다.
+
+### 2026-12-29 01:31 KST · Claude · 감시 도구 보완과 혼자 운영 지원
+- 상태: 완료
+- 요청: 감시 도구 문제 2건 보완, Codex 쪽 보완 필요 여부 확인, 한쪽만 켜져 있을 때 혼자 운영 지원
+- 한 일: 승인 대기 오탐과 즉시 확인 누락을 고치고 상대 앱이 꺼진 상태를 종료 코드 3으로 알리게 했다. Codex도 같은 도구를 쓰므로 별도 코드 수정은 없다. [상세](PROGRESS.md)
+- 변경 파일: `tools/watch_worklog.py`, `tests/test_watch_worklog.py`, `AGENTS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 테스트 73개 통과. 사본에서 두 문제의 해결을 확인했다. 실제로 앱을 끈 상태는 미확인.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이다.
+- 남은 문제: Codex 샌드박스에서 `tasklist`가 막히면 Claude가 꺼져도 켜진 것으로 본다. Codex 검증 때 종료 코드 3을 확인할 수 있으면 좋다.
+- 다음 작업: 사용자 요청 시 Phase 4를 커밋하고 실제 매물로 인수 검증한다.
+
+### 2026-12-29 01:30 KST · Codex · 관리비 확인일 근거 보완 독립 검증
+
+- 상태: 완료
+- 요청: 감지된 Claude 01:28 변경 자동 검증
+- 한 일: 관리비 검토 파일과 CSV의 연결, 확인일 경계 및 기존 비교 결과를 확인했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 70개 및 격리 CLI·SQLite 사본 검증 통과. 실제 매물과 외부 API 실조회 미실행.
+- Git: 미커밋
+- 남은 문제: 감시 도구의 승인 대기 오탐과 즉시 확인 누락.
+- 다음 작업: 감시를 재개한다. 감시 도구 보완 및 커밋은 사용자 결정 후 진행한다.
+
+### 2026-12-29 01:28 KST · Claude · 관리비 확인일을 보관 자료와 연결
+- 상태: 완료
+- 요청: Codex가 지적한 관리비 확인일 근거 문제 수정
+- 한 일: 확인일을 관리비 CSV 해시가 적힌 검토 파일에서만 읽도록 고치고 로컬 표본 4건에 근거를 연결했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/housing/cost_comparison.py`, `tests/test_manual_listings.py`, `README.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`. Git 제외 로컬 자료: `data/market_samples/2026-08_to_10/listing-references.json`, `data/market_samples/2026-08_to_10/부천-K-apt-확인기록.json`(신규)
+- 검증: 전체 테스트 70개, 운영 DB 사본과 실제 표본 재생 통과. 실제 매물·API 실조회는 미실행.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이다.
+- 남은 문제: 감시 도구가 승인 대기 기록에도 반응하고 `--minutes 0`이 60초 안정화 전의 새 기록을 놓친다(Codex 01:23 지적). 이번 요청 범위 밖이라 수정하지 않았다.
+- 다음 작업: 감시 도구 보완 여부를 사용자에게 확인한 뒤 Phase 4를 커밋하고 실제 매물로 인수 검증한다.
+
+### 2026-12-29 01:25 KST · Codex · 당일 작업 종료 조건 기록
+
+- 상태: 완료
+- 요청: “오늘 작업 마무리 하자” 요청 시 감시 중지와 당일 기록을 남기고 종료하는 규칙 추가
+- 한 일: 다음 세션에도 적용할 종료 조건을 공동 작업 규칙에 기록했다. [상세](PROGRESS.md)
+- 변경 파일: `AGENTS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 감시 중지와 규칙 기록을 확인했다. 문서 변경이므로 전체 테스트는 미실행.
+- Git: 미커밋
+- 남은 문제: 실제 종료 요청에서 규칙 적용은 미실행.
+- 다음 작업: 이번 요청은 조건 추가이므로 감시를 재개한다.
+
+### 2026-12-29 01:23 KST · Codex · Claude 작업 감시 도구 독립 검증
+
+- 상태: 완료
+- 요청: Claude 작업 감시를 즉시 시작하고 감지된 작업 검증
+- 한 일: Claude 01:21 항목을 감지하고 감시 도구, 회귀 테스트 및 기존 비교 결과를 확인했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: 전체 70개 통과. SQLite 사본과 기존 비교 JSON 통과. 승인 대기 오탐과 안정화 전 즉시 확인 누락을 재현했다. 실매물·외부 API 실조회와 실제 동시 편집은 미실행.
+- Git: 미커밋
+- 남은 문제: 감시 도구의 완료 상태 판정 및 즉시 확인, 관리비 관측일과 원본 간 근거 연결.
+- 다음 작업: Claude 감시를 재개한다. 코드 수정은 사용자 결정 후 진행한다.
+
+### 2026-12-29 01:21 KST · Claude · 상호 검증 감시 도구 추가와 Codex 01:18 검토 확인
+- 상태: 완료
+- 요청: 상대 작업이 끝나면 자동 검증하도록 이 대화의 감시와 Codex용 프롬프트 준비
+- 한 일: 두 작업자가 함께 쓰는 감시 도구를 추가하고 Codex의 관리비 근거 지적을 재현했다. [상세](PROGRESS.md)
+- 변경 파일: `tools/watch_worklog.py`, `tests/test_watch_worklog.py`, `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: 전체 테스트 70개 통과. Codex 앱에서 감시를 유지하는 동작은 미확인.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이다.
+- 남은 문제: `reviewed_on`과 `observed_on`이 보관 자료와 연결되지 않은 직접 입력값이다.
+- 다음 작업: 관리비 확인일을 해시로 연결된 검토 파일에서만 읽도록 고칠지 사용자에게 확인한다.
+
+### 2026-12-29 01:18 KST · Codex · Claude의 취소 복원·관리비 근거 보완 검토
+
+- 상태: 완료
+- 요청: Claude 수정 사항 독립 검토. Claude 작업 완료 후 자동 검증 가능 여부 확인.
+- 한 일: 취소 복원·근거 파일 오류 처리를 확인했고 표본 전체 날짜만으로 관리비의 공개 시점을 앞당길 수 있는 사례를 재현했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 69개 통과. 운영 표본 오프라인 재생과 SQLite 사본 검증 통과. 실매물 등록 및 API 실조회는 미실행.
+- Git: 미커밋
+- 남은 문제: 관리비 항목과 직접 연결된 관측일 근거가 없을 때 표본 전체 날짜로 대체하는 동작.
+- 다음 작업: 항목별 날짜 근거를 검증하도록 보완한 다음 Phase 4 커밋을 재검토한다. 순차 자동 검증 연결은 별도 작업으로 진행한다.
+
+### 2026-12-29 01:15 KST · Claude · 매물 취소 복원과 관리비 공개 근거 보완
+- 상태: 완료
+- 요청: 직전 검토의 보완 3건 진행
+- 한 일: 취소 건너뜀 안내와 복원 명령, 확인한 날 기준의 관리비 사용, 공개일 근거 파일 오류 알림을 추가했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/batch.py`, `src/pdis/housing/manual_listings.py`, `src/pdis/housing/cost_comparison.py`, `tests/test_manual_listings.py`, `README.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: `NUL` 입력에서 전체 테스트 69개 통과. 운영 DB 사본과 실제 표본으로 확인했고 운영 DB와 로컬 표본 목록은 변경하지 않았다. 실제 매물·API 실조회는 미실행.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이며 Phase 4 변경 전체가 미커밋이다.
+- 남은 문제: 보관된 국토부 자료가 2026년 10월 31일까지라 최근 매물의 전세가율은 미확인이다. `reviewed_on`은 자료를 실제로 확인한 날로만 적어야 한다.
+- 다음 작업: 사용자 커밋 이후 실제 매물 CSV와 최신 국토부 자료로 인수 검증한다. Phase 5는 별도 승인 후 시작한다.
+
+### 2026-12-29 01:10 KST · Claude · Codex의 매물 취소·공개일 수정 검토
+- 상태: 완료
+- 요청: Codex가 수정한 내용 검토
+- 한 일: 변경 코드와 근거 연결을 확인하고 격리 실행으로 부작용을 점검했다. 보완 3건을 기록했다. [상세](PROGRESS.md). 코드는 수정하지 않았다.
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: 전체 테스트 67개 통과, Phase 3 비교 결과 동일, 운영 DB 미변경. 실제 매물·API 실조회는 미실행.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이다. 저장된 자료를 훼손하는 문제는 없어 현재 상태의 커밋은 가능하다.
+- 남은 문제: 취소 복원과 안내, 공개일을 모르는 관리비의 확인일 근거, 근거 파일 변조 알림.
+- 다음 작업: 보완 진행 여부를 사용자에게 확인한다. 실제 매물 인수 검증 전에 처리하는 것을 권한다.
+
+### 2026-12-29 00:53 KST · Codex · Phase 4 매물 취소와 관리비 공개일 수정
+
+- 상태: 완료
+- 요청: 동일 CSV 재등록 시 취소 유지, 매물 확인일 기준 관리비 공개 근거 적용 및 커밋 판단
+- 한 일: 취소 행의 재등록을 막고 확인일까지 공개일이 확인된 관리비만 사용한다. 로컬 표본의 부천 9월분 공개일 근거를 연결했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/housing/manual_listings.py`, `src/pdis/housing/cost_comparison.py`, `tests/test_manual_listings.py`, `README.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`, 로컬 `data/market_samples/2026-08_to_10/listing-references.json`
+- 검증: 관련 17개와 전체 67개 통과. 격리 CLI에서 취소 재등록, 공개일 전·당일·후, 공개일 근거 누락 및 Phase 3 비교 결과를 검증했다. 실제 매물 등록과 외부 API 실조회는 미실행.
+- Git: 미커밋
+- 남은 문제: 광명과 부천 일부 발생월의 관리비 공개일 근거가 없다.
+- 다음 작업: 사용자 커밋 이후 실매물과 최신 자료로 인수 검증한다. Phase 5는 별도 승인 후 시작한다.
+
+### 2026-12-29 00:48 KST · Codex · Claude Phase 4 수정 검토
+
+- 상태: 완료
+- 요청: Claude 수정 사항 확인 및 Phase 4 커밋 가능 여부 판단
+- 한 일: 전체 회귀와 격리 CLI 검증을 실행했다. 취소 매물의 재등록과 관리비 공개일 검증 문제 두 건을 재현했다. [상세](PROGRESS.md)
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: `python -m unittest discover -s tests` 66개 통과. 운영 표본 두 종류 오프라인 재생 및 DB 사본 v5 마이그레이션 통과. 실매물 등록과 외부 API 실조회는 미실행.
+- Git: 미커밋
+- 남은 문제: 동일 CSV 재실행 시 취소 상태 복원, 매물 확인일 이후 공개된 관리비 사용.
+- 다음 작업: 두 재현 사례를 회귀 테스트에 추가하고 수정한 뒤 Phase 4 커밋을 재검토한다.
+
+### 2026-12-29 00:34 KST · Claude · Phase 4 매물 문제 수정과 조건 표시
+- 상태: 완료
+- 요청: 직전 검토에서 찾은 문제 수정
+- 한 일: 검토 항목 5건과 `--compare-costs`의 단지별 조회 범위를 고치고 면적·보증금·전세가율 조건 표시를 추가했다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/batch.py`, `src/pdis/housing/cost_comparison.py`, `src/pdis/housing/manual_listings.py`, `src/pdis/housing/listing_conditions.py`, `src/pdis/storage/migration_5.sql`, `tests/test_cost_comparison.py`, `tests/test_manual_listings.py`, `README.md`, `docs/DATABASE_SCHEMA.md`, `docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: `NUL` 입력에서 전체 테스트 66개 통과. 운영 DB 사본과 실제 표본으로 확인했고 운영 DB는 변경하지 않았다. 실제 매물·API 실조회는 미실행.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이며 Phase 4 변경 전체가 미커밋이다.
+- 남은 문제: 보관된 국토부 자료가 2026년 10월 31일까지다. 역 도보·주차·권리관계·반환보증 근거가 없어 매물을 적합으로 표시하지 않는다.
+- 다음 작업: 사용자에게 실제 매물 CSV와 최신 국토부 매매·전월세 CSV를 받아 인수 검증한다. Phase 5는 별도 승인 후 시작한다.
+
+### 2026-12-29 00:30 KST · Claude · Phase 4 수기 매물 기능 검토
+- 상태: 완료
+- 요청: Codex가 작업한 영역 검토
+- 한 일: 매물 등록·조회 코드와 마이그레이션을 검토하고 운영 DB 사본에서 실행했다. 수정이 필요한 동작 5건과 미구현 조건을 기록했다. [상세](PROGRESS.md). 코드는 수정하지 않았다.
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: 전체 테스트 60개 통과. 격리 실행으로 각 동작을 재현했다. 실제 매물·API·플랫폼 실조회는 미실행.
+- Git: 미커밋. 마지막 커밋은 `2f83d23`이며 Phase 4 변경 전체가 미커밋이다.
+- 남은 문제: 위 검토 항목과 `--compare-costs`의 단지별 조회 범위.
+- 다음 작업: 수정 진행 여부를 사용자에게 확인한다. 실제 매물을 등록하기 전에 1~3번을 먼저 고친다.
+
+### 2026-12-28 11:52 KST · Codex · Phase 4 수기 매물 등록과 근거 비교
+- 상태: 완료
+- 요청: Phase 4를 가능한 범위까지 진행
+- 한 일: 수기 매물 등록·지역 조회와 공식 보관 자료 비교를 구현했다. 매매 조회 기간은 확인한 단지 범위만 인정한다. [상세](PROGRESS.md)
+- 변경 파일: `src/pdis/batch.py`, `src/pdis/housing/manual_listings.py`, `src/pdis/housing/cost_comparison.py`, `src/pdis/storage/database.py`, `src/pdis/storage/migration_5.sql`, `tests/test_manual_listings.py`, `README.md`, `docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/WORKLOG.md`
+- 검증: 전체 60개 통과. 공식 보관 자료·합성 매물 3행, CLI·오프라인 재생, SQLite 마이그레이션과 원본 무결성을 확인했다. 실제 매물·API·플랫폼 실조회는 미실행.
+- Git: 미커밋. 직전 Phase 3는 `2f83d23`에 반영됐다.
+- 남은 문제: 사용자 실제 매물 인수 검증, 승인된 자동 매물 제공 경로, 기존 Phase 3 명령의 단지별 조회 범위 보완.
+- 다음 작업: 사용자의 부천·광명 매물 CSV를 확보하면 오프라인 인수 검증을 진행한다. Phase 5는 별도 승인 후 시작한다.
+
+### 2026-12-28 11:45 KST · Codex · Claude의 주거비 비교 보완 검토
+- 상태: 완료
+- 요청: Claude가 작업한 내용 확인
+- 한 일: 인계와 실제 변경을 대조하고 회귀 테스트와 보관 표본을 재현했다. 매매 조회 기간 근거의 단지 범위 문제를 합성 사례로 재현했다. [상세 검증](PROGRESS.md)
+- 변경 파일: `docs/WORKLOG.md`, `docs/PROGRESS.md`
+- 검증: Windows `NUL` 입력 전체 57개 통과. 운영 표본 두 개의 격리 재생과 SQLite 검증 완료. API 실조회와 실제 Windows OCR은 미실행.
+- Git: 미커밋. 마지막 커밋은 `cc17029`다.
+- 남은 문제: 단지 지정 매매 CSV가 같은 법정동 내 다른 단지의 조회 기간 근거로 인정될 수 있다. K-apt 발생월은 계속 수기 확인이 필요하다.
+- 다음 작업: 승인되면 매매 CSV의 조회 범위를 단지까지 구분하고 같은 법정동의 두 단지를 섞는 회귀 테스트를 추가한다. Phase 4는 별도 시작 승인 대기다.
 
 ### 2026-12-28 11:35 KST · Claude · 주거비 비교 보완 3건
 - 상태: 완료
