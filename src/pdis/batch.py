@@ -21,8 +21,10 @@ from pdis.housing.sources.public_api import ODCLOUD_SOURCES, Query, SOURCES
 from pdis.llm_context import build_context
 from pdis.llm_response import check_response
 from pdis.pdf_inbox import pending_paths, process_inbox, title_key
+from pdis.pdf_report import write_pdf_report
 from pdis.public_notices import BOARD_BY_NAME, collect_board, collect_gh_attachment, myhome_matches
 from pdis.public_pdf import PublicWebSession, download_pdf
+from pdis.sh_schedule import collect_sh_schedules
 from pdis.storage.database import KST, open_database
 from pdis.summary_query import latest_summary, query_summary
 
@@ -205,7 +207,7 @@ def import_inbox(settings: CollectionSettings, *, show_empty: bool = True, inter
         )
 
 
-def collect_public_boards(settings: CollectionSettings) -> int:
+def collect_public_boards(settings: CollectionSettings, problems: list[str]) -> int:
     session = PublicWebSession()
     status = 0
     with closing(open_database(settings.data_dir)) as database:
@@ -241,7 +243,33 @@ def collect_public_boards(settings: CollectionSettings) -> int:
                         print(f"    PDF 확인 대기 | {record.fields['title']} | {detail}")
                         pdf_status["확인 대기"] += 1
                 print("  GH PDF | " + " · ".join(f"{name} {pdf_status[name]}건" for name in ("보관", "기존", "확인 대기")))
+            elif missing:
+                results, failed = collect_sh_schedules(
+                    database, settings.data_dir, run["id"], missing, session, datetime.now(KST).date(),
+                )
+                for title, result in results:
+                    print(f"    접수 일정 | {title} | {result}")
+                print(f"  SH 접수 일정 | 조회 {len(results)}건 · 실패 {len(failed)}건")
+                if failed:
+                    problems.append(f"SH 접수 일정 {len(failed)}건")
+                    status = 2
     return status
+
+
+def write_reports(settings: CollectionSettings, problems: list[str]) -> int:
+    now = datetime.now(KST)
+    with closing(open_database(settings.data_dir)) as database:
+        path = write_daily_summary(database, settings, now)
+        print(f"공고 일일 요약  {path}")
+        if settings.pdf_report:
+            try:
+                path = write_pdf_report(database, path.with_suffix(".json"), now, problems)
+            except (ValueError, OSError) as error:
+                # The summary is already saved, so only the PDF is missing.
+                print(f"PDF 리포트 실패 | {error if isinstance(error, ValueError) else type(error).__name__}")
+                return 2
+            print(f"PDF 데일리 리포트  {path}")
+    return 0
 
 
 def main(project_root: Path, argv: list[str] | None = None) -> int:
@@ -337,10 +365,7 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
         if args.report:
             if args.dry_run:
                 parser.error("--report와 --dry-run은 함께 사용할 수 없습니다")
-            with closing(open_database(settings.data_dir)) as database:
-                path = write_daily_summary(database, settings, datetime.now(KST))
-            print(f"공고 일일 요약  {path}")
-            return 0
+            return write_reports(settings, [])
         if pdf_mode:
             if args.dry_run:
                 parser.error("--dry-run은 공고 목록 조회에 사용합니다")
@@ -367,12 +392,12 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
         if settings.gmuc_max_pages:
             with closing(open_database(settings.data_dir)) as database:
                 gmuc_status = collect_gmuc(database, settings.data_dir, settings.start, settings.end, settings.gmuc_max_pages)
-        board_status = collect_public_boards(settings) if settings.public_boards else 0
+        problems = []
+        board_status = collect_public_boards(settings, problems) if settings.public_boards else 0
         inbox_status = import_inbox(settings, show_empty=False)
-        with closing(open_database(settings.data_dir)) as database:
-            path = write_daily_summary(database, settings, datetime.now(KST))
-        print(f"공고 일일 요약  {path}")
-        return max(collection_status, gmuc_status, board_status, inbox_status)
+        problems += [label for status, label in ((gmuc_status, "광명도시공사"), (inbox_status, "inbox PDF")) if status]
+        report_status = write_reports(settings, problems)
+        return max(collection_status, gmuc_status, board_status, inbox_status, report_status)
     except KeyboardInterrupt:
         print("\n수집을 중단했습니다.", file=sys.stderr)
         return 130

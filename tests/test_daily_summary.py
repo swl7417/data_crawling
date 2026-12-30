@@ -18,6 +18,70 @@ from pdis.storage.notices import LocatedNotice, save_notices
 
 
 class DailySummaryTests(unittest.TestCase):
+    def test_official_detail_schedule_requires_exact_notice_and_intact_snapshot(self):
+        publisher = "https://example.org/sh/1"
+        detail = "https://example.org/seoul/1"
+        source_bytes = b"<html>2026-12-22 17:00</html>"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = root / "data"
+            (root / "config").mkdir()
+            (root / "config/collection.ini").write_text("[collection]\nsources=lh\nregions=서울\n", encoding="utf-8")
+            with closing(open_database(data)) as database:
+                run = start_run(database, source_code="sh_portal", query_json="{}", source_details=("SH", publisher))
+                database.execute(
+                    "INSERT INTO api_fetch_attempt (run_id,page_number,attempt_number,attempted_at) VALUES(?,1,1,?)",
+                    (run, utc_timestamp()),
+                )
+                database.commit()
+                save_notices(database, run, "sh_portal", [
+                    LocatedNotice(NoticeRecord("1", "", {"title": "행복주택 입주자 모집", "url": publisher,
+                        "region": "서울", "announced_date": "2026-12-13"}), 1, 1, 1),
+                ], 0)
+            evidence = data / "public-detail.html"
+            evidence.write_bytes(source_bytes)
+            review_path = data / "official_notice_reviews.json"
+            review = {"official_url": publisher, "application_window": {
+                "start": "2026-12-21T10:00", "deadline": "2026-12-22T17:00", "note": "인터넷 접수",
+                "evidence": {"official_url": detail, "file": evidence.name,
+                             "sha256": hashlib.sha256(source_bytes).hexdigest()}}}
+
+            def replay():
+                review_path.write_text(json.dumps({"sh_portal": {"1": review}}), encoding="utf-8")
+                with patch("pdis.batch.datetime") as clock, redirect_stdout(io.StringIO()):
+                    clock.now.return_value = datetime(2026, 12, 16, 20, tzinfo=KST)
+                    self.assertEqual(main(root, ["--report"]), 0)
+                result = json.loads((data / "reports/2026-12-16_공고요약.json").read_bytes())
+                return result["notices"][0]["application"]
+
+            schedule = replay()
+            self.assertEqual(schedule["deadline"], "2026-12-22T17:00")
+            self.assertEqual(schedule["note"], "인터넷 접수")
+            self.assertEqual(schedule["evidence"][0]["official_url"], detail)
+            self.assertIsNone(schedule["evidence"][0]["pdf_page"])
+            review["official_url"] = detail
+            self.assertIsNone(replay()["deadline"])
+            review["official_url"] = publisher
+            evidence.write_bytes(b"changed")
+            self.assertIsNone(replay()["deadline"])
+
+            # A later API deadline means the notice was extended after the review.
+            evidence.write_bytes(source_bytes)
+            review["application_window"]["resolves_conflict"] = True
+            for end, expected in (("2026-12-21", "2026-12-22T17:00"), ("2026-12-30", "2026-12-30")):
+                with closing(open_database(data)) as database:
+                    run = start_run(database, source_code="sh_portal", query_json="{}", source_details=("SH", publisher))
+                    database.execute(
+                        "INSERT INTO api_fetch_attempt (run_id,page_number,attempt_number,attempted_at) VALUES(?,1,1,?)",
+                        (run, utc_timestamp()),
+                    )
+                    database.commit()
+                    save_notices(database, run, "sh_portal", [
+                        LocatedNotice(NoticeRecord("1", "", {"title": "행복주택 입주자 모집", "url": publisher,
+                            "region": "서울", "announced_date": "2026-12-13", "application_end_date": end}), 1, 1, 1),
+                    ], 0)
+                self.assertEqual(replay()["deadline"], expected)
+
     def test_reviewed_supply_types_use_only_exact_rows_and_current_pdf(self):
         url = "https://example.org/notice"
         def rent(audience, amount):

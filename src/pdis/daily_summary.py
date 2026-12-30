@@ -16,6 +16,7 @@ from pdis.housing.pdf_notice import PARSER_VERSION, parse_pdf
 from pdis.housing.sources.public_api import NoticeRecord
 from pdis.ocr_approval import apply_approval, read_approval
 from pdis.public_notices import recruitment
+from pdis.sh_schedule import load_schedules
 from pdis.storage.database import report
 from pdis.storage.raw import read_raw
 
@@ -309,8 +310,42 @@ def api_rent_lines(terms: list[tuple]) -> list[str]:
     return lines
 
 
+def reviewed_application(review: dict, data_dir: Path) -> dict | None:
+    window = review.get("application_window", {})
+    try:
+        start, deadline = window["start"], window["deadline"]
+        if any(not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?", value) for value in (start, deadline)):
+            return None
+        if datetime.fromisoformat(start) > datetime.fromisoformat(deadline):
+            return None
+        evidence = window["evidence"]
+        if urlsplit(evidence["official_url"]).scheme != "https":
+            return None
+        read_raw(data_dir, evidence["sha256"], relative_path=evidence["file"])
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    return window
+
+
+def collected_schedule(schedule: dict, review: dict | None, data_dir: Path) -> tuple[dict | None, list[dict]]:
+    """Turn an automatically read schedule into one window, or into stages when each rank has its own dates."""
+    windows = [reviewed_application({"application_window": {
+        "start": row["start"], "deadline": row["deadline"], "note": schedule["note"],
+        "evidence": {**schedule["evidence"], "checked_at": schedule["checked_at"]},
+    }}, data_dir) for row in schedule["windows"]]
+    if not windows or None in windows:
+        return None, []
+    if schedule["windows"][0]["scope"]:
+        return None, [{**window, "scope": row["scope"]} for window, row in zip(windows, schedule["windows"])]
+    window, checked = windows[0], (review or {}).get("application_window", {})
+    if checked.get("note") and all(checked.get(key) == window[key] for key in ("start", "deadline")):
+        window["note"] = checked["note"]
+    return window, []
+
+
 def render_notice(lines: list[str], notice: SummaryNotice, previous: SummaryNotice | None,
-                  city: str | None, folder: Path, now: datetime) -> dict:
+                  city: str | None, folder: Path, now: datetime, reviewed_window: dict | None = None,
+                  stages: list[dict] | None = None) -> dict:
     localities = [(path, item) for path, result in notice.pdfs for item in result.get("supply_localities", [])
                   if city is None or locality_match(city, item)]
     is_correction = bool(CORRECTION.match(notice.title))
@@ -329,7 +364,21 @@ def render_notice(lines: list[str], notice: SummaryNotice, previous: SummaryNoti
     pdf_start, pdf_end = next(iter(windows)) if len(windows) == 1 else ("", "")
     api_days = {row["application_end_date"][:10] for row in notice.rows if row.get("application_end_date")}
     mismatch = len(windows) > 1 or len(api_days) > 1 or bool(pdf_end and end and pdf_end[:10] != end[:10])
-    status = "확인 필요" if mismatch or superseded else window_status(pdf_start or start, pdf_end or end, now)
+    # An API deadline later than the reviewed one means the notice changed after the review.
+    extended = bool(reviewed_window) and any(day > reviewed_window["deadline"][:10] for day in api_days)
+    reviewed = reviewed_window if reviewed_window and not windows and not extended and (
+        reviewed_window.get("resolves_conflict") is True or not end and not mismatch
+    ) else None
+    if reviewed:
+        mismatch = False
+        selected_start, selected_end = reviewed["start"], reviewed["deadline"]
+    else:
+        selected_start, selected_end = pdf_start or start, pdf_end or end
+    status = "확인 필요" if mismatch or superseded else window_status(selected_start, selected_end, now)
+    stages = stages if stages and not (mismatch or superseded or selected_end) else []
+    if stages:
+        states = [window_status(stage["start"], stage["deadline"], now) for stage in stages]
+        status = states[0] if len(set(states)) == 1 else "순위별 접수 기간"
     if status == "접수 중" and any(window.get("daily_hours") for _, result in current_pdfs
                                    for window in result.get("application_windows", [])):
         status = "접수 기간 중 · 일일 접수시간 확인"
@@ -348,7 +397,18 @@ def render_notice(lines: list[str], notice: SummaryNotice, previous: SummaryNoti
                      f"· {pdf_link(path, folder, locality['page'])}")
     if mismatch:
         lines.append("- 접수 일정 후보가 여럿이거나 API와 PDF 날짜가 달라 확인 필요")
-    if end:
+    if reviewed:
+        # An automatically read detail address is a list position that later opens another notice.
+        detail = notice.url if reviewed["evidence"].get("checked_at") else reviewed["evidence"]["official_url"]
+        lines.append(f"- 접수 · {selected_start} ~ {selected_end} · {official_link('공식 상세', detail)}")
+        if reviewed.get("note"):
+            lines.append(f"- 접수 참고 · {clean(reviewed['note'])}")
+    elif stages:
+        lines.extend(f"- {clean(stage['scope'])} 접수 · {stage['start']} ~ {stage['deadline']} · "
+                     f"{official_link('공고', notice.url)}" for stage in stages)
+        if stages[0]["note"]:
+            lines.append(f"- 접수 참고 · {clean(stages[0]['note'])}")
+    elif end:
         scope = "공고 전체 마감일" if localities else "마감일"
         lines.append(f"- {scope} · {end} (API, 시각 미확인) · {official_link('공고', notice.url)}")
     elif not windows:
@@ -379,11 +439,15 @@ def render_notice(lines: list[str], notice: SummaryNotice, previous: SummaryNoti
                      "official_url": notice.url or None, "pdf_page": None}
     scoped = bool(localities)
     unusable = mismatch or superseded or status == "취소"
-    deadline = None if unusable else pdf_end or end or None
-    start_date = None if unusable else pdf_start or start or None
+    deadline = None if unusable else selected_end or None
+    start_date = None if unusable else selected_start or None
     deadline_evidence = ([row["evidence"] for row in pdf_windows if row["end"] == deadline]
                          if deadline and pdf_end else [])
-    if deadline and end:
+    if stages and status != "취소":
+        deadline_evidence.append({**stages[0]["evidence"], "kind": "official_notice", "pdf_page": None})
+    elif deadline and reviewed:
+        deadline_evidence.append({**reviewed["evidence"], "kind": "official_notice", "pdf_page": None})
+    elif deadline and end:
         deadline_evidence.append(date_evidence)
     api_rents = [
         {"complex": complex_name, "unit_type": None, "audience": None, "audience_state": "unconfirmed",
@@ -405,6 +469,9 @@ def render_notice(lines: list[str], notice: SummaryNotice, previous: SummaryNoti
             "precision": ("minute" if len(deadline) > 10 else "date") if deadline else None,
             "evidence": deadline_evidence, "api_start": start or None, "api_deadline": end or None,
             "schedule_conflict": mismatch, "pdf_windows": pdf_windows,
+            **({"note": reviewed["note"]} if deadline and reviewed and reviewed.get("note") else {}),
+            **({"stages": [{key: stage[key] for key in ("scope", "start", "deadline")} for stage in stages],
+                "note": stages[0]["note"]} if stages and status != "취소" else {}),
         },
         "rent_state": "available" if rents else "deferred" if any(
             doc["rent_terms_deferred_evidence"] for doc in documents) else "unconfirmed",
@@ -599,6 +666,12 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
         if recent or pdfs:
             groups = sections.setdefault(priority or region, ([], []))
             groups[0 if recent else 1].append(notice)
+    review_path = settings.data_dir / "official_notice_reviews.json"
+    try:
+        notice_reviews = json.loads(review_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        notice_reviews = {}
+    schedules = load_schedules(settings.data_dir)
     results = []
     for name, (recent, archived) in sections.items():
         lines.extend([f"## {clean(name)}", ""])
@@ -606,7 +679,17 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
         for outside_period, label, group in ((False, "조회 기간 내 공고", recent), (True, "기간 밖 보관 PDF", archived)):
             lines.extend([f"### {label} ({len(group)}건)", ""])
             for notice in sorted(group, key=lambda item: (item.posted, item.title), reverse=True):
-                facts = render_notice(lines, notice, previous.get(id(notice)), city, folder, now)
+                review = notice_reviews.get(notice.source, {}).get(notice.external_id)
+                if review and review.get("official_url") != notice.url:
+                    review = None
+                schedule = schedules.get(notice.external_id) if notice.source == "sh_portal" else None
+                if schedule:
+                    # The page is read again on every run, so an older review by hand never replaces it.
+                    current = (schedule["official_url"], schedule["title"]) == (notice.url, notice.title)
+                    window, stages = (collected_schedule(schedule, review, settings.data_dir) if current else (None, []))
+                else:
+                    window, stages = reviewed_application(review, settings.data_dir) if review else None, []
+                facts = render_notice(lines, notice, previous.get(id(notice)), city, folder, now, window, stages)
                 related = [item for item in (notice, previous.get(id(notice))) if item]
                 places = set().union(*(notice_cities(item) | titled_cities(item, known_cities) for item in related))
                 results.append({"section": name, "cities": sorted(places), "outside_period": outside_period, **facts})
@@ -618,11 +701,6 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
         lines.append(f"- {run['source_code']} · 실행 {run['id']} · {run['status']}")
     add_reviewed_housing_facts(results, settings.data_dir, settings.priority_cities)
     add_reviewed_supply_types(results, settings.data_dir)
-    review_path = settings.data_dir / "official_notice_reviews.json"
-    try:
-        notice_reviews = json.loads(review_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        notice_reviews = {}
     for notice in results:
         review = notice_reviews.get(notice["source"], {}).get(notice["external_id"])
         if review and review["official_url"] == notice["official_url"]:

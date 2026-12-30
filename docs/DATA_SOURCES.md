@@ -149,6 +149,16 @@ robots.txt는 해당 호스트·사용자 에이전트·경로의 운영 정책�
 | 서울 SH 동작구 신혼부부 잔여세대 | 서울주거포털 상세에 2027-01-04 우편접수 소인 기준과 공급대상 안내가 있다. 해당 상세의 안내에 따르면 첨부파일은 SH 사이트에서 제공한다. [서울주거포털 상세](https://housing.seoul.go.kr/site/main/sh/publicLease/view?seq=1) |
 | 인천 옹진백령 공공실버·마을정비형, 11월 25일 | LH 원본과 주택관리공단 재게시에서 두 PDF를 확인했다. LH 파일 경로가 제한되고, 주택관리공단의 `www`, `m`, `humphreys` 호스트의 robots.txt 요청은 HTTP 417이었다. [LH 공공실버](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?aisTpCd=09&ccrCnntSysDsCd=03&mi=1026&panId=2015122300021054&uppAisTpCd=06) · [LH 마을정비형](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?aisTpCd=09&ccrCnntSysDsCd=03&mi=1026&panId=2015122300021055&uppAisTpCd=06) · [주택관리공단 인천 목록](https://www.kohom.or.kr/branch/330000/BM005.do) |
 
+## SH·LH·iH 데일리 리포트 원문 대조
+
+2026-12-30 KST에 서울주거포털의 공개 목록 1·2쪽과 목록에 직접 연결된 상세 10건을 확인했다. 기존 공개 웹 세션의 robots 검사와 응답 크기 제한을 적용했고 상세는 건당 한 번 조회했다. 상세에서는 첨부를 제공하지 않는다. SH 원문 호스트는 일반 에이전트의 `/upload`와 일부 AI 에이전트의 전체 범위를 제한하므로 파일 자동 조회는 추가하지 않았다. [서울주거포털 공고 목록](https://housing.seoul.go.kr/site/main/sh/publicLease/list) · [서울주거포털 robots.txt](https://housing.seoul.go.kr/robots.txt) · [SH robots.txt](https://www.i-sh.co.kr/robots.txt)
+
+2026-12-30 KST에 LH 하남풍산3단지 원공고와 정정공고의 공개 상세를 각 한 번 확인했다. 접수는 12월 15~16일에 끝났고 정정 대상은 서류제출대상자 발표, 서류접수, 당첨자 발표 일정이다. 정정본 PDF·HWPX는 확인했지만 링크가 제한 경로 `/lhapply/lhFile.do`를 사용해 다운로드하지 않았다. iH 더샵부평 상세와 공개 정책에는 이 환경에서 접근하지 못했다. [LH 정정공고](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?aisTpCd=07&ccrCnntSysDsCd=03&mi=1026&panId=2015122300021201&uppAisTpCd=06) · [LH robots.txt](https://apply.lh.or.kr/robots.txt) · [iH 더샵부평 공고](https://www.ih.co.kr/main/bbs/bbsMsgDetail.do?msg_seq=203&bcd=sale_lease&cate1=a)
+
+### SH 접수 일정 자동 조회
+
+2026-12-30 KST에 `housing.seoul.go.kr/robots.txt`가 모든 에이전트에 전체 경로를 허용함을 확인했다. 매일 목록과 함께 접수가 끝나지 않은 SH 공고의 상세를 건당 한 번 조회하며 요청 사이에 1초를 쉰다. 목록 HTML은 상세 주소를 주석에 담고 화면에는 SH 원문 링크를 보여준다. 주소의 `seq`는 목록 순번이라 새 글이 올라오면 바뀐다. 주석이 없어지거나 주소 형식이 바뀌면 조회 실패로 알린다. [robots.txt](https://housing.seoul.go.kr/robots.txt)
+
 ## 부천 LH 행복주택 정정본
 
 2026-12-17 KST 기준으로 LH 정정공고 `03:2015122300021191`과 마이홈 `21656`에서 같은 정정 내역과 PDF 이름을 확인했다. LH robots.txt는 `/lhapply/lhFile.do`를 모든 에이전트에 대해 제한한다. 바로보기는 HTTP 200을 반환했으며 뷰어에서 원본 저장 기능이 비활성화돼 있다. 마이홈은 이전 확인에서 파일 다운로드 경로를 제한했고, 이번 robots.txt 재확인 요청은 타임아웃이었다. [LH 정정공고](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021191&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026) · [LH robots.txt](https://apply.lh.or.kr/robots.txt) · [마이홈 정정공고](https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcDetailView.do?pblancId=21656&houseSn=2)

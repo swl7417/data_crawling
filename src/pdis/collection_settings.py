@@ -23,6 +23,7 @@ class CollectionSettings:
     gmuc_max_pages: int = 0
     public_boards: tuple[str, ...] = ()
     board_max_pages: int = 0
+    pdf_report: bool = False
 
 
 def comma_list(value: str) -> tuple[str, ...]:
@@ -105,6 +106,10 @@ def load_settings(path: Path, project_root: Path, today: date) -> CollectionSett
         hug_max_pages = config.getint("hug_api", "max_pages", fallback=60) if "hug_api" in enabled else 60
     except ValueError:
         raise ValueError("페이지 설정은 정수로 입력하세요") from None
+    try:
+        pdf_report = config.getboolean("report", "pdf", fallback=False)
+    except ValueError:
+        raise ValueError("[report] pdf에는 yes 또는 no를 입력하세요") from None
     if not 1 <= page_size <= 100 or min(max_pages, hug_max_pages) < 1:
         raise ValueError("페이지 크기는 1~100, 최대 페이지는 양수로 입력하세요")
 
@@ -158,4 +163,5 @@ def load_settings(path: Path, project_root: Path, today: date) -> CollectionSett
         gmuc_max_pages=gmuc_max_pages,
         public_boards=public_boards,
         board_max_pages=max_pages,
+        pdf_report=pdf_report,
     )

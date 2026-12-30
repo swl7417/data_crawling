@@ -17,6 +17,7 @@ python run_collection.py
 | `[collection] regions` | `서울, 경기, 인천`. 지정한 시·도 전역의 공고를 조회한다. 한 곳만 조회하려면 예를 들어 `경기`를 입력한다. |
 | `[period] mode`, `lookback_days` | `rolling`, `45`. 한국 시간 기준 오늘을 포함한 최근 45일이다. 날짜를 직접 지정하려면 `mode = fixed`로 바꾸고 `start_date`, `end_date`를 입력한다. |
 | `[report] priority_cities` | `서울, 경기, 인천`. 왼쪽부터 결과에 먼저 표시한다. `광명시`처럼 시·군·구를 앞에 적으면 그 지역을 따로 모아 먼저 보여준다. 수집 지역은 `regions`가 정한다. |
+| `[report] pdf` | `yes`면 일일 요약과 함께 PDF 데일리 리포트를 만든다. |
 
 같은 파일에서 LH 공고 유형, iH 분류와 페이지 한도도 설정할 수 있다. 마이홈은 해당 월의 전체 응답을 DB에 저장하며, 우선 지역 목록에는 지정한 게시일 범위의 공고를 표시한다. 키와 엔드포인트는 기존 `config/local/apis.ini`에서 읽는다.
 
@@ -32,9 +33,17 @@ python run_collection.py
 
 기본 실행이 끝나면 `data/reports/YYYY-MM-DD_공고요약.md`를 작성한다. 이미 저장된 자료로 요약만 다시 만들려면 `python run_collection.py --report`를 실행한다. API 키나 네트워크 없이 실행할 수 있다. `[collection] regions`에 지정된 지역의 공고를 `[report] priority_cities` 순서에 따라 시·도별로 보여준다. 요약 JSON의 `cities`에는 공고에서 확인한 시·군·구를 담으며, 확인하지 못하면 비워 둔다. 여러 지역에 걸친 공고는 한 번 표시한다. 게시일 범위 밖의 보관 PDF에는 별도 제목을 붙인다.
 
+`[report] pdf = yes`이면 같은 폴더에 `YYYY-MM-DD_데일리리포트.pdf`도 만든다. 설치된 Edge나 Chrome으로 변환하므로 추가 설치는 필요 없다. 마감되지 않은 공고를 마감이 빠른 순서로 싣고, 직전 요약에 없던 공고와 마감일이 바뀐 공고를 표시한다. 확인하지 못한 값은 `확인 필요`로 남긴다. PDF를 만들지 못해도 요약은 저장되며 종료 코드는 2다.
+
+이 PC에는 Windows 예약 작업 `PDIS 데일리 리포트`가 매일 07:30에 `tools/daily_report.py`를 실행하도록 등록되어 있다. Windows에 로그인되어 있어야 하며, 그 시각을 놓치면 PC를 켜고 로그인한 뒤 실행된다. 실행 기록은 `data/logs/YYYY-MM-DD.log`에 남는다. 잠시 멈추려면 PowerShell에서 `Disable-ScheduledTask -TaskName 'PDIS 데일리 리포트'`를 실행한다.
+
 우선 지역 공고와 별도로 검토한 공고의 요약 JSON에는 입주 예정일, 소득·자산 기준, 혼인 증빙 기한, 미혼 공동거주, 두 사람 전입 여부를 `housing_facts`에 담는다. 원문 대조 결과를 `data/pdf_reviewed_facts.json`에 보관하며 동일한 SHA-256의 PDF에만 적용한다. 근거는 공식 게시글과 PDF 뷰어 기준 쪽수로 확인할 수 있다. 정정 전 자료는 `pre_correction_reference`로 표시한다. `unconfirmed` 항목에 연결된 `pdf_context`는 관련 문구가 있는 쪽을 가리킨다. 새로운 PDF는 대조 기록이 추가될 때까지 해당 필드를 미확인으로 둔다.
 
 공식 웹 게시글의 검토 기록은 `data/official_notice_reviews.json`에 보관한다. 수집처, 공고 ID, 공식 URL이 일치하면 일일 요약 JSON에 `official_notice_review`로 포함한다.
+
+검토 기록의 `application_window`가 같은 공고에 연결되고 공식 상세 HTML의 경로·SHA-256이 맞으면, 확인한 접수 날짜를 요약과 PDF에 반영한다. 현재 PDF에서 확인한 접수 일정이 있으면 그 근거를 유지한다. 데일리 PDF의 ‘일정 근거’는 웹 상세를 열며 PDF 쪽수는 부여하지 않는다. 순위별·조건부 일정이나 날짜가 모순되는 자료에는 공고 전체의 단일 마감일을 입력하지 않는다.
+
+SH 공고는 기본 실행 때 서울주거포털 상세에서 접수 일정을 자동으로 읽는다. 순위마다 접수일이 다르면 PDF에 순위별로 표시한다. 날짜와 요일이 어긋나는 등 일정을 확정할 수 없으면 `확인 필요`로 남긴다. 읽은 결과는 `data/sh_schedules.json`에 있으며, 같은 SH 공고의 수기 검토 일정보다 우선한다.
 
 광명소하 행복주택, GH 소하동 청년 매입임대, 서울수서 A2BL 행복주택, 인천검단 AA35-2 영구임대 정정공고의 `supply_types`에는 신청 유형별 접수 일정, 기본 보증금·월세, 자격 요건을 공식 링크와 PDF 뷰어 쪽수와 함께 담는다. 유형 연결 기록은 `data/pdf_reviewed_supply_types.json`에 보관한다. 현재 공고의 공식 URL과 PDF SHA-256이 모두 일치할 때 적용한다. 계약 때 안내되는 금액은 `unconfirmed`로 표시하고, 공고에 있는 산정 기준은 `rent.rule`에서 확인할 수 있다.
 
