@@ -52,6 +52,25 @@ class WatchWorklogTests(unittest.TestCase):
                              "- 상태: 완료\n- 변경 파일: `docs/WORKLOG.md`\n\n")
         self.assertEqual(watch.pending_entries(ended, "Codex"), [])
 
+    def test_opinion_request_and_its_answer_wake_without_code_changes(self):
+        review = "`docs/WORKLOG.md`"
+        asked = log(("Claude", review), ("Codex", review)).replace("- 상태: 완료", "- 상태: 완료\n- 의견 요청: 안건", 1)
+        self.assertEqual(len(watch.pending_entries(asked, "Claude")), 1)
+        self.assertEqual(watch.pending_entries(asked, "Codex"), [])
+        answer = ("### 2026-12-29 02:00 KST · Codex · 의견\n- 상태: 완료\n"
+                  "- 의견 답변: 안건\n- 변경 파일: `docs/WORKLOG.md`\n\n")
+        answered = asked.replace("## 기록\n\n", "## 기록\n\n" + answer)
+        self.assertEqual(len(watch.pending_entries(answered, "Codex")), 1)
+        self.assertEqual(watch.pending_entries(answered, "Claude"), [])
+        self.assertEqual(watch.pending_entries(answered.replace("- 의견 답변: 안건\n", ""), "Codex"), [])
+        self.assertEqual(watch.pending_entries(answered.replace("- 의견 답변: 안건", "- 의견 답변: 다른 안건"),
+                                              "Codex"), [])
+        self.assertEqual(watch.pending_entries(answered.replace("상태: 완료", "상태: 중단", 1), "Codex"), [])
+        # Reading the answer ends the exchange, and an empty line is not a request.
+        closed = answered.replace("## 기록\n\n", "## 기록\n\n" + answer.replace("Codex", "Claude").replace("02:00", "02:01"))
+        self.assertEqual(watch.pending_entries(closed, "Claude") + watch.pending_entries(closed, "Codex"), [])
+        self.assertEqual(watch.pending_entries(asked.replace("의견 요청: 안건", "의견 요청:"), "Claude"), [])
+
     def test_time_limit_waits_for_a_fresh_entry_to_settle(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "WORKLOG.md"

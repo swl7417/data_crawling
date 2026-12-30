@@ -60,6 +60,23 @@ class PdfReportTests(unittest.TestCase):
         self.assertNotIn('class="warn"', page)
         self.assertNotIn("새로 확인</span>", page)
 
+    def test_shows_who_may_apply_and_how(self):
+        supply = {"audience": "청년", "application": {"channel": "온라인"},
+                  "eligibility": {"requirements": [{"text": "미혼 <청년>."}, {"text": "창업자."}]}}
+        payload = summary(
+            "2026-12-30", notice(1, "2027-01-04", notice_details={
+                "eligibility": ["가" * 161], "supply": "4세대", "channels": ["등기우편"], "channel_notes": ["소인 분까지 유효"]}),
+            notice(2, "2027-01-20", supply_types=[supply]), notice(3, supply_types=[supply, {**supply, "audience": "고령자"}]),
+            notice(4, "2027-01-20"))
+        page = report_html(payload, None, COLLECTED, [], NOW)
+        soon, later, unclear = page.split("<h2>")[1:]
+        self.assertIn("가" * 160 + "… (이하 공고 확인)", soon)
+        self.assertIn("<b>공급</b> 4세대", soon)
+        self.assertIn("<b>접수 방법</b> 등기우편</small><small>소인 분까지 유효", soon)
+        self.assertIn("미혼 &lt;청년&gt;. 창업자.", later)
+        self.assertEqual(later.count("<b>신청 자격</b>"), 1)
+        self.assertIn("<b>신청 자격</b> 청년, 고령자", unclear)
+
     def test_marks_new_and_changed_notices_against_the_previous_day(self):
         with TemporaryDirectory() as folder:
             for day in ("2026-12-20", "2026-12-29", "2026-12-30"):

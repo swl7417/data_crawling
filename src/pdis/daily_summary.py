@@ -343,6 +343,18 @@ def collected_schedule(schedule: dict, review: dict | None, data_dir: Path) -> t
     return window, []
 
 
+def collected_details(schedule: dict, data_dir: Path) -> dict | None:
+    """Pass on what the page states only while the page it was read from is still stored."""
+    details, evidence = schedule.get("details"), schedule["evidence"]
+    if not details or not any(details.values()):
+        return None
+    try:
+        read_raw(data_dir, evidence["sha256"], relative_path=evidence["file"])
+    except (ValueError, OSError):
+        return None
+    return {**details, "evidence": {**evidence, "checked_at": schedule["checked_at"]}}
+
+
 def render_notice(lines: list[str], notice: SummaryNotice, previous: SummaryNotice | None,
                   city: str | None, folder: Path, now: datetime, reviewed_window: dict | None = None,
                   stages: list[dict] | None = None) -> dict:
@@ -683,16 +695,19 @@ def write_daily_summary(database: sqlite3.Connection, settings: CollectionSettin
                 if review and review.get("official_url") != notice.url:
                     review = None
                 schedule = schedules.get(notice.external_id) if notice.source == "sh_portal" else None
+                details = None
                 if schedule:
                     # The page is read again on every run, so an older review by hand never replaces it.
                     current = (schedule["official_url"], schedule["title"]) == (notice.url, notice.title)
                     window, stages = (collected_schedule(schedule, review, settings.data_dir) if current else (None, []))
+                    details = collected_details(schedule, settings.data_dir) if current else None
                 else:
                     window, stages = reviewed_application(review, settings.data_dir) if review else None, []
                 facts = render_notice(lines, notice, previous.get(id(notice)), city, folder, now, window, stages)
                 related = [item for item in (notice, previous.get(id(notice))) if item]
                 places = set().union(*(notice_cities(item) | titled_cities(item, known_cities) for item in related))
-                results.append({"section": name, "cities": sorted(places), "outside_period": outside_period, **facts})
+                results.append({"section": name, "cities": sorted(places), "outside_period": outside_period, **facts,
+                                **({"notice_details": details} if details else {})})
             lines.append("")
     runs = report(database, day)["runs"]
     failed = [run for run in runs if run["status"] in ("partial", "failed", "interrupted")]

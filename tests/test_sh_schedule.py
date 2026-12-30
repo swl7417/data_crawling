@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from pdis.batch import main
 from pdis.pdf_report import report_html
-from pdis.sh_schedule import detail_links, is_same_notice, load_schedules, parse_schedule, text_lines
+from pdis.sh_schedule import detail_links, is_same_notice, load_schedules, parse_details, parse_schedule, text_lines
 from pdis.storage.database import KST
 
 LIST = "https://housing.seoul.go.kr/site/main/sh/publicLease/list?supplyType=publicLease&cp=1"
@@ -76,6 +76,31 @@ class ScheduleTextTests(unittest.TestCase):
             with self.subTest(lines=lines), self.assertRaises(ValueError):
                 parse(*lines)
 
+    def test_quotes_eligibility_supply_and_how_to_apply(self):
+        read = parse_details(text_lines(detail(
+            "■ 모집공고일 : 2026.12.14.(월)", "■ 공급호수 : 2개소 4세대", "○ 단지 및 공급호수 등 자세한 사항은 공고문을 확인하여 주시기 바랍니다.",
+            "■ 신청자격 : 신혼부부 또는 한부모가족", "※ 단, 다른 시 거주자 신청가능", "○ 세부 자격요건 공고문 14p~19p 등 참고",
+            "■ 접수기간 : 2026.12.21.(월) ~ 2027.01.04.(월)", "○ 등기우편접수 : (00000) 담당자 앞",
+            "○ 방문접수 및 일반우편 불가, 모집 마감일(2027.01.04.) 소인 분까지 유효",
+            "■ 서류제출기간: 2027.02.01.(월) ~ 2027.02.03.(수) (등기우편 접수)", "○ 방문 접수 불가", "■ 당첨자 발표 : 2027.03.15.(월)")))
+        self.assertEqual(read, {
+            "eligibility": ["신혼부부 또는 한부모가족", "※ 단, 다른 시 거주자 신청가능"], "supply": "2개소 4세대",
+            "channels": ["등기우편"], "channel_notes": ["방문접수 및 일반우편 불가, 모집 마감일(2027.01.04.) 소인 분까지 유효"]})
+        for line, channels in (("■ 청약신청 일정(인터넷 및 방문)", ["인터넷", "방문"]), ("○ [인터넷청약] 2027. 1. 4.(월) 10:00 ~ 17:00", ["인터넷"]),
+                               ("○ 신청방법 : 거주지 동 주민센터 접수", ["거주지 동 주민센터 접수"]),
+                               ("○ 청약신청 접수는 인터넷으로만 진행하오니 유의하시기 바랍니다.", []),
+                               ("■ 인터넷 청약자 서류제출기간 : 2026.12.24.(목)까지", [])):
+            self.assertEqual(parse_details(text_lines(detail(line)))["channels"], channels)
+        empty = {"eligibility": [], "supply": None, "channels": [], "channel_notes": []}
+        self.assertEqual(parse_details(text_lines(detail("■ 신청자격: 입주자모집 공고문 참조"))), empty)
+        self.assertEqual(parse_details(["신청자격", "머리말"]), empty)
+        last = parse_details(text_lines(detail("■ 신청자격", "○ 무주택 청년", "※ 문의사항 : 콜센터", "목록", "대표전화")))
+        self.assertEqual(last["eligibility"], ["무주택 청년"])
+        visit = "[방문청약] 2027. 1. 4.(월) 10:00 ~ 2027. 1. 6.(수) 17:00 (12:00 ~ 13:00 점심시간 제외)"
+        visit_details = parse_details(text_lines(detail("■ 청약신청 일정(인터넷 및 방문)", f"○ {visit}")))
+        self.assertEqual(visit_details["channels"], ["인터넷", "방문"])
+        self.assertEqual(visit_details["channel_notes"], [visit])
+
     def test_links_follow_the_row_and_pages_must_match_the_notice(self):
         links = detail_links(listing(row(1, 700), row(2, 699)))
         self.assertEqual((links["700"], links["699"]), (VIEW.format(1), VIEW.format(2)))
@@ -117,10 +142,12 @@ class ScheduleCollectionTests(unittest.TestCase):
                 return code, payload["notices"], views, output.getvalue()
 
             pages[LIST] = listing(row(1, 700))
-            pages[VIEW.format(1)] = detail("■ 접수기간 : 2027. 1. 4.(월) ~ 2027. 1. 6.(수)")
+            pages[VIEW.format(1)] = detail("■ 접수기간 : 2027. 1. 4.(월) ~ 2027. 1. 6.(수)", "■ 신청자격 : 무주택 청년")
             code, (notice,), views, _ = run((2026, 12, 30))
             self.assertEqual((code, notice["application"]["deadline"], notice["application_status"], len(views)),
                              (0, "2027-01-06", "접수 예정", 1))
+
+            self.assertEqual(notice["notice_details"]["eligibility"], ["무주택 청년"])
 
             # A hand-made review must not hide a later extension on the page.
             evidence = load_schedules(data)["700"]["evidence"]
@@ -155,6 +182,7 @@ class ScheduleCollectionTests(unittest.TestCase):
             code, notices, _, _ = run((2027, 1, 9))
             notice = next(item for item in notices if item["external_id"] == "700")
             self.assertEqual((code, notice["application"]["deadline"]), (2, None))
+            self.assertNotIn("notice_details", notice)
 
             pages[LIST] = listing(row(2, 700))
             pages[VIEW.format(2)] = detail(

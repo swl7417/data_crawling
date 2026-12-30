@@ -15,11 +15,13 @@ RESPONSE_FORMAT = {
     "statements": [{"group_id": "S1", "state": "confirmed 또는 unconfirmed", "text": "한 문장",
                     "citations": ["S1.application"]}],
 }
+CONFIRMED_STATES = {"verified_in_pdf", "stated_in_source"}
 OPEN_STATES = {"open", "closes_on_summary_date"}
 UNCONFIRMED_WORDS = re.compile(r"미확인|확인되지 않|확인할 수 없|확인이 필요|명시되지 않|알 수 없")
 OPEN_CLAIM = re.compile(r"(?:접수|모집)\s*중(?!\s*(?:이|은|인 것은)?\s*(?:아니|아닙|아닌|아님|이?었))|(?:현재|지금)\s*신청")
 VERDICT = re.compile(r"적합(?:합니다|하다|으로)|자격(?:이|을|은)?\s*(?:됩니다|있습니다|충족합니다|충족됩니다|갖추)|당첨\s*(?:가능|확률)")
-GROUP_ID = re.compile(r"(?<![A-Za-z0-9])S\d+(?:\.[a-z_]+(?:\.\d+)?)?")
+# Block names such as S1BL are not group numbers.
+GROUP_ID = re.compile(r"(?<![A-Za-z0-9])S\d+(?![A-Za-z0-9])(?:\.[a-z_]+(?:\.\d+)?)?")
 # A dash right after a number, unit or counter is a range such as 1억-2억 or 19-39세.
 NUMBER = re.compile(
     r"(?P<negative>(?<![\d억만천원세%㎡])[-−–－]|[△▲]\s*|마이너스\s*)?(?P<integer>\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
@@ -105,7 +107,7 @@ def statement_errors(statement, groups: dict, facts: dict, summary_date: str | N
     mixed.update(item for item in GROUP_ID.findall(text) if item.partition(".")[0] != group_id)
     if mixed:
         errors.append(("mixed_supply", f"{group_id} 문장에 다른 공급유형이 섞였습니다: {', '.join(sorted(mixed))}"))
-    withheld = [item["citation_id"] for item in cited if item["state"] != "verified_in_pdf" or item["value"] is None]
+    withheld = [item["citation_id"] for item in cited if item["state"] not in CONFIRMED_STATES or item["value"] is None]
     if state == "confirmed" and withheld:
         errors.append(("unconfirmed_as_confirmed", f"미확인 항목을 확정했습니다: {', '.join(withheld)}"))
     if state == "unconfirmed" and cited and not withheld:
@@ -126,9 +128,8 @@ def statement_errors(statement, groups: dict, facts: dict, summary_date: str | N
     return errors
 
 
-def check_response(context_path: Path, response_path: Path) -> dict:
-    context, context_digest = load_json(context_path)
-    response, response_digest = load_json(response_path)
+def check_statements(context: dict, response: dict) -> tuple[list[dict], list[dict], list[str]]:
+    """Return the errors, the accepted statements with their evidence, and the groups left without an answer."""
     if (context.get("schema_version"), context.get("kind")) != (1, "housing_notice_llm_context"):
         raise ValueError("--llm-context로 만든 입력 JSON이 아닙니다")
     if (response.get("schema_version"), response.get("kind")) != (1, RESPONSE_FORMAT["kind"]):
@@ -136,6 +137,9 @@ def check_response(context_path: Path, response_path: Path) -> dict:
     statements = response.get("statements")
     if not isinstance(statements, list):
         raise ValueError("모델 응답에 statements 목록이 없습니다")
+    if "context_id" in context and response.get("context_id") != context["context_id"]:
+        return [{"statement": None, "code": "stale_context",
+                 "message": "해설을 쓴 뒤 공고 자료가 바뀌었습니다"}], [], []
     try:
         groups = {group["group_id"]: group for group in context["supplies"]}
         facts = {fact["citation_id"]: fact for group in groups.values() for fact in group["facts"]}
@@ -153,9 +157,16 @@ def check_response(context_path: Path, response_path: Path) -> dict:
         for statement in statements
     ]
     answered = {statement["group_id"] for statement in accepted}
+    return errors, accepted, [] if errors else [key for key in groups if key not in answered]
+
+
+def check_response(context_path: Path, response_path: Path) -> dict:
+    context, context_digest = load_json(context_path)
+    response, response_digest = load_json(response_path)
+    errors, accepted, unanswered = check_statements(context, response)
     return {
         "status": "rejected" if errors else "accepted", "review": "needs_human_review",
         "context_sha256": context_digest, "response_sha256": response_digest,
-        "summary_date": context["summary_date"], "statement_count": len(statements), "errors": errors,
-        "statements": accepted, "unanswered_groups": [] if errors else [key for key in groups if key not in answered],
+        "summary_date": context["summary_date"], "statement_count": len(response["statements"]), "errors": errors,
+        "statements": accepted, "unanswered_groups": unanswered,
     }

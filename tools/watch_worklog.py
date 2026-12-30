@@ -5,6 +5,7 @@ python tools/watch_worklog.py Codex                 # run by Claude
 
 An entry waiting for approval or stopped midway is held until its author logs a finished one.
 In automatic mode ("- 모드: 자동") every finished entry hands the turn over, even a review that changed no code.
+A "- 의견 요청:" line wakes the other worker without a code change, and the answer wakes the one who asked.
 Exit code 0: an entry needs review. Exit code 2: the time limit passed with nothing to review.
 Exit code 3: with --minutes only, the other worker's app is closed and nothing is left to review. Work alone:
 verify and log your own work without waiting, and stop repeating the watch.
@@ -49,6 +50,11 @@ def automatic(entry: str) -> bool:
     return re.search(r"^- 모드:\s*자동\s*$", entry, re.MULTILINE) is not None
 
 
+def opinion_topic(entry: str, label: str) -> str:
+    match = re.search(rf"^- {label}:[ \t]*(.*)$", entry, re.MULTILINE)
+    return match[1].strip() if match else ""
+
+
 def pending_entries(text: str, author: str) -> list[str]:
     """Newest first: the author's code changes logged after the other worker's latest entry.
 
@@ -56,14 +62,21 @@ def pending_entries(text: str, author: str) -> list[str]:
     """
     headings = list(HEADING.finditer(text))
     found = []
+    answers = {}
     for heading, following in zip(headings, [*headings[1:], None]):
-        if heading[1] != author:
-            break
         entry = text[heading.start():following.start() if following else len(text)]
+        if heading[1] != author:
+            answer = answers.get(opinion_topic(entry, "의견 요청"))
+            if answer and answer not in found:
+                found.append(answer)
+            break
         latest = heading is headings[0]
         if latest and not finished(entry):
             break
-        if changes_code(entry) or latest and automatic(entry):
+        answer = opinion_topic(entry, "의견 답변")
+        if answer and finished(entry):
+            answers.setdefault(answer, heading[0])
+        if changes_code(entry) or opinion_topic(entry, "의견 요청") or latest and automatic(entry):
             found.append(heading[0])
     return found
 

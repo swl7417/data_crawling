@@ -13,7 +13,9 @@ from pdis.storage.database import KST
 
 CLOSED = {"마감", "공고 전체 마감", "취소"}
 SOON_DAYS = 7
+QUOTE_LENGTH = 160
 UNKNOWN = '<span class="unknown">확인 필요</span>'
+COMMENTARY_HINT = ("AI가 이 리포트의 표와 같은 자료로 쓴 해설입니다. 숫자와 인용은 자동으로 대조했지만 문장의 뜻은 사람이 확인하지 않았습니다.")
 SOURCE_LABELS = {"lh": "LH", "myhome": "마이홈", "ih": "iH", "applyhome": "청약홈", "hug_api": "HUG 든든전세",
                  "sh_api": "SH 공고홍보", "gh": "GH", "sh_portal": "SH 서울주거포털", "gmuc": "광명도시공사"}
 STYLE = """
@@ -34,6 +36,7 @@ td { padding: 2mm 1.2mm; vertical-align: top; border-bottom: 1px solid #e2e6ea; 
 .place { width: 22mm; } .when { width: 34mm; } .rent { width: 46mm; }
 small { display: block; font-size: 8pt; color: #5a6675; } a { color: #1d4f91; text-decoration: none; }
 .unknown { color: #a4551e; } .soon { font-weight: bold; color: #a12622; }
+.note { margin: 2mm 0 3mm; padding-left: 3mm; border-left: 2px solid #1d4f91; break-inside: avoid; }
 .tag { padding: 0 1.2mm; border: 1px solid #1d6b4f; color: #1d6b4f; font-size: 7.5pt; }
 """
 
@@ -116,6 +119,21 @@ def when_cell(notice: dict, day: date) -> str:
     return cell
 
 
+def notice_details(notice: dict) -> tuple[str, str, str, list[str]]:
+    """Who may apply, homes offered, how to apply and its limits, from the reviewed PDF or the official page."""
+    if groups := notice.get("supply_types"):
+        rules = ([rule["text"] for rule in groups[0]["eligibility"]["requirements"]] if len(groups) == 1
+                 else [", ".join(dict.fromkeys(group["audience"] for group in groups))])
+        return " ".join(rules), "", "·".join(dict.fromkeys(group["application"]["channel"] for group in groups)), []
+    details = notice.get("notice_details") or {}
+    return (" ".join(details.get("eligibility", [])), details.get("supply") or "",
+            "·".join(details.get("channels", [])), details.get("channel_notes", []))
+
+
+def quote(text: str) -> str:
+    return html.escape(text if len(text) <= QUOTE_LENGTH else text[:QUOTE_LENGTH].rstrip() + "… (이하 공고 확인)")
+
+
 def notice_row(notice: dict, before: dict | None, day: date) -> str:
     url = notice["official_url"] or ""
     title = html.escape(notice["title"])
@@ -137,7 +155,13 @@ def notice_row(notice: dict, before: dict | None, day: date) -> str:
     if cities:
         more = f" 외 {len(cities) - 1}곳" if len(cities) > 1 else ""
         place += f"<small>{html.escape(cities[0])}{more}</small>"
+    eligibility, supply, channel, limits = notice_details(notice)
+    details = "".join(f"<small><b>{label}</b> {quote(text)}</small>"
+                      for label, text in (("신청 자격", eligibility), ("공급", supply)) if text)
     schedule = when_cell(notice, day)
+    if channel:
+        schedule += f"<small><b>접수 방법</b> {quote(channel)}</small>"
+    schedule += "".join(f"<small>{quote(text)}</small>" for text in limits)
     for evidence in notice["application"].get("evidence", []):
         if checked := evidence.get("checked_at"):
             # The detail address is a list position that later opens another notice, so it is not linked.
@@ -149,11 +173,28 @@ def notice_row(notice: dict, before: dict | None, day: date) -> str:
             break
     if note := notice["application"].get("note"):
         schedule += f"<small>{html.escape(note)}</small>"
-    return (f'<tr><td>{place}</td><td>{title}<small>{html.escape(" · ".join(facts))}</small></td>'
+    return (f'<tr><td>{place}</td><td>{title}<small>{html.escape(" · ".join(facts))}</small>{details}</td>'
             f"<td>{schedule}</td><td>{rent_cell(notice)}</td></tr>")
 
 
-def report_html(payload: dict, before: dict | None, collected: str | None, problems: list[str], now: datetime) -> str:
+def commentary_html(entries: list[dict]) -> str:
+    parts = []
+    for entry in entries:
+        title = html.escape(entry["title"])
+        if entry["official_url"]:
+            title = f'<a href="{html.escape(entry["official_url"])}">{title}</a>'
+        evidence = [item for statement in entry["statements"] for item in statement["evidence"]]
+        pages = sorted({item["pdf_page"] for item in evidence if item["pdf_page"]})
+        basis = [f"공고문 PDF {', '.join(map(str, pages))}쪽"] if pages else []
+        basis += [label for kind, label in (("official_page", "공식 상세"), ("api", "API 공급정보"))
+                  if any(item["kind"] == kind for item in evidence)]
+        text = " ".join(html.escape(statement["text"].strip()) for statement in entry["statements"])
+        parts.append(f'<div class="note"><b>{title}</b><br>{text}<small>근거 {" · ".join(basis) or "미확인 항목"}</small></div>')
+    return "".join(parts)
+
+
+def report_html(payload: dict, before: dict | None, collected: str | None, problems: list[str], now: datetime,
+                commentary: list[dict] = (), commentary_problem: str | None = None) -> str:
     day = date.fromisoformat(payload["date"])
     limit = (day + timedelta(days=SOON_DAYS)).isoformat()
     known = {notice_id(notice): notice for notice in before["notices"]} if before else None
@@ -178,6 +219,8 @@ def report_html(payload: dict, before: dict | None, collected: str | None, probl
         warnings.append(f"오늘 수집한 자료가 없습니다. {at.month}월 {at.day}일까지 저장한 자료로 만들었습니다.")
     if problems:
         warnings.append(f"수집하지 못했거나 일부만 확인한 곳: {', '.join(problems)}. 빠진 공고가 있을 수 있습니다.")
+    if commentary_problem:
+        warnings.append(f"{commentary_problem}. 해설 없이 수집한 자료만 표시합니다.")
     totals = ((len(active), "마감되지 않은 공고"), (fresh, "새로 확인한 공고"),
               (len(soon), f"{SOON_DAYS}일 안에 마감"), (len(unclear), "일정 확인 필요"))
     parts = [f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>공공임대 데일리 리포트 {day}</title>'
@@ -188,6 +231,9 @@ def report_html(payload: dict, before: dict | None, collected: str | None, probl
     parts.append('<div class="totals">' + "".join(f"<p><b>{value}</b>{label}</p>" for value, label in totals) + "</div>")
     if before:
         parts.append(f'<p class="hint">새로 확인한 공고와 변경은 {moment_text(before["date"])} 요약과 비교한 결과입니다.</p>')
+    chosen, others = ([entry for entry in commentary if (entry["section"] == "priority") is first] for first in (True, False))
+    if chosen:
+        parts.append(f'<h2>먼저 볼 공고 ({len(chosen)}건)</h2><p class="hint">{COMMENTARY_HINT}</p>{commentary_html(chosen)}')
     for title, hint, group in (
         (f"{SOON_DAYS}일 안에 마감", "마감 시각이 없으면 공식 공고에서 확인하세요.", soon),
         ("접수 중이거나 예정", "마감이 빠른 순서입니다.", later),
@@ -202,8 +248,10 @@ def report_html(payload: dict, before: dict | None, collected: str | None, probl
                      '<th class="when">마감</th><th class="rent">보증금 · 월세</th></tr></thead><tbody>')
         parts.extend(notice_row(notice, known, day) for notice in group)
         parts.append("</tbody></table>")
+    if others:
+        parts.append(f'<h2>공고별 해설 ({len(others)}건)</h2><p class="hint">{COMMENTARY_HINT}</p>{commentary_html(others)}')
     parts.append('<p class="hint" style="margin-top: 6mm">금액은 공고에 나온 조건의 최저~최고이며 신청 유형에 따라 다릅니다. '
-                 "신청 자격과 최종 조건은 공식 공고에서 확인하세요.</p></body></html>")
+                 "신청 자격이 보이지 않는 공고는 수집한 자료에서 확인하지 못한 것입니다. 자격과 최종 조건은 공식 공고에서 확인하세요.</p></body></html>")
     return "".join(parts)
 
 
@@ -243,10 +291,11 @@ def print_pdf(content: str, output: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def write_pdf_report(database: sqlite3.Connection, summary: Path, now: datetime, problems: list[str]) -> Path:
+def write_pdf_report(database: sqlite3.Connection, summary: Path, now: datetime, problems: list[str],
+                     commentary: list[dict] = (), commentary_problem: str | None = None) -> Path:
     payload = json.loads(summary.read_text(encoding="utf-8"))
     collected, failed = collection_state(database, now.date())
     output = summary.with_name(f"{payload['date']}_데일리리포트.pdf")
     print_pdf(report_html(payload, previous_summary(summary.parent, payload["date"]), collected,
-                          [*failed, *problems], now), output)
+                          [*failed, *problems], now, commentary, commentary_problem), output)
     return output

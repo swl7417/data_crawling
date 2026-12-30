@@ -12,12 +12,13 @@ from pdis.api_collection import run_api
 from pdis.api_config import MissingApiKey
 from pdis.attachment_archive import AttachmentContext, archive_pdf, context_for_notice
 from pdis.collection_settings import REGION_CODES, REGION_NAMES, CollectionSettings, load_settings
-from pdis.daily_summary import SummaryNotice, is_housing_notice, row_regions, write_daily_summary
+from pdis.daily_summary import SummaryNotice, is_housing_notice, row_regions, write_daily_summary, write_report_file
 from pdis.gmuc_pdf import collect_gmuc
 from pdis.housing.cost_comparison import compare_sample, load_market_sample
 from pdis.housing.manual_listings import cancel_listing, import_listings, list_listings, restore_listing
 from pdis.housing.notice_identity import notice_key
 from pdis.housing.sources.public_api import ODCLOUD_SOURCES, Query, SOURCES
+from pdis.commentary import build_report_context, commentary_paths, load_commentary
 from pdis.llm_context import build_context
 from pdis.llm_response import check_response
 from pdis.pdf_inbox import pending_paths, process_inbox, title_key
@@ -263,7 +264,10 @@ def write_reports(settings: CollectionSettings, problems: list[str]) -> int:
         print(f"공고 일일 요약  {path}")
         if settings.pdf_report:
             try:
-                path = write_pdf_report(database, path.with_suffix(".json"), now, problems)
+                commentary, issue = load_commentary(path.with_suffix(".json"))
+                if issue:
+                    print(f"해설 제외  {issue}")
+                path = write_pdf_report(database, path.with_suffix(".json"), now, problems, commentary, issue)
             except (ValueError, OSError) as error:
                 # The summary is already saved, so only the PDF is missing.
                 print(f"PDF 리포트 실패 | {error if isinstance(error, ValueError) else type(error).__name__}")
@@ -281,6 +285,8 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
     documents.add_argument("--web-pdf", help="허용된 공식 게시글 또는 PDF URL에서 가져옵니다")
     documents.add_argument("--inbox", action="store_true", help="inbox의 PDF만 처리하고 확인 대기 파일을 등록합니다")
     documents.add_argument("--report", action="store_true", help="저장된 자료로 우선 지역 공고 일일 요약만 작성합니다")
+    documents.add_argument("--report-context", action="store_true",
+                           help="최신 요약의 마감 전 공고로 리포트 해설용 LLM 입력 JSON을 저장합니다")
     documents.add_argument("--query", nargs=2, metavar=("지역", "신청유형"), help="저장된 요약 JSON에서 공급유형을 조회합니다")
     documents.add_argument("--llm-context", nargs=2, metavar=("지역", "신청유형"),
                            help="저장된 요약에서 인용 ID가 붙은 오프라인 LLM 입력 JSON을 만듭니다")
@@ -354,6 +360,15 @@ def main(project_root: Path, argv: list[str] | None = None) -> int:
                 else:
                     result = list_listings(database, settings.data_dir, city, market)
             print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.report_context:
+            if args.dry_run:
+                parser.error("--report-context와 --dry-run은 함께 사용할 수 없습니다")
+            summary = latest_summary(settings.data_dir / "reports")
+            context = build_report_context(json.loads(summary.read_text(encoding="utf-8")))
+            output, answer = commentary_paths(summary)
+            write_report_file(output, json.dumps(context, ensure_ascii=False, indent=2) + "\n")
+            print(f"해설 입력  {output}\n해설 응답을 저장할 곳  {answer}")
             return 0
         if args.compare_costs:
             if args.dry_run:

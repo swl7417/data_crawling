@@ -1,7 +1,7 @@
 import re
 from datetime import date, time
 
-PARSER_VERSION = 5
+PARSER_VERSION = 6
 AREA_LABELS = ("전용면적", "주거전용")
 APPLICATION_LABELS = {
     "청약접수", "인터넷접수", "신청접수", "신청기간", "접수기간", "인터넷청약", "인터넷신청", "인터넷신청접수",
@@ -19,6 +19,10 @@ SAME_YEAR_RANGE = re.compile(
 DAILY_HOURS_RANGE = re.compile(
     r"(?<!\d)(20\d{2}|[‘’'′]\s*\d{2})\s*[.년/-]\s*" + DATE_WITHOUT_YEAR
     + r"\s*[~∼～]\s*" + DATE_WITHOUT_YEAR + r"\s*\(\s*(\d{1,2}):(\d{2})\s*[~∼～]\s*(\d{1,2}):(\d{2})\s*\)"
+)
+DATE_RANGE = re.compile(
+    r"(20\d{2})\.(\d{1,2})\.(\d{1,2})\.?(?:\([월화수목금토일]\))?[~∼～]"
+    r"(?:(20\d{2})\.)?(\d{1,2})\.(\d{1,2})\.?(?:\([월화수목금토일]\))?"
 )
 
 
@@ -185,6 +189,29 @@ def row_context(
     return areas, prices
 
 
+def grouped_rents(rows: list[list], page_number: int, table_number: int, complex_name: str = "") -> tuple[list, list]:
+    """Read tables that list several deposit options and name one of them the basic rental terms."""
+    if len(rows) < 4:
+        return [], []
+    top, group, names = ([compact(cell) for cell in row] for row in rows[:3])
+    basic = [index for index, label in enumerate(group) if label == "기본임대조건"]
+    if (len(basic) != 1 or basic[0] + 1 >= len(names) or "임대조건(원)" not in top or "면적(㎡)" not in top
+            or group.count("전용") != 1 or names[basic[0]:basic[0] + 2] != ["보증금", "월임대료"]):
+        return [], []
+    area, deposit = group.index("전용"), basic[0]
+    areas, prices = [], []
+    for row_number, row in enumerate(rows[3:], 4):
+        size = compact(row[area])
+        won, monthly = (read_amount(compact(row[index]), 1) for index in (deposit, deposit + 1))
+        if not re.fullmatch(r"\d+(?:\.\d+)?", size) or won is None or monthly is None:
+            continue
+        evidence = {"complex": complex_name, "unit_type": f"전용 {size}㎡", "application_type": "", "audience": "",
+                    "page": page_number, "table": table_number, "row": row_number}
+        areas.append({**evidence, "area_sqm": size})
+        prices.append({**evidence, "deposit_krw": won, "monthly_rent_krw": monthly})
+    return areas, prices
+
+
 def schedule_stamp(year: str, month: str, day: str, hour: str, minute: str | None) -> str:
     year_number = int(year.lstrip("‘’'′ "))
     day_value = date(year_number if year_number >= 2000 else 2000 + year_number, int(month), int(day))
@@ -232,6 +259,23 @@ def application_window(cell: str | None, page_number: int, table_number: int, ro
     return window
 
 
+def date_window(cell: str | None, page_number: int, table_number: int, row_number: int) -> dict | None:
+    """Read a cell that holds only a date range. The notice gives no time, so none is added."""
+    match = DATE_RANGE.fullmatch(compact(cell))
+    if match is None:
+        return None
+    year, month, day, end_year, end_month, end_day = match.groups()
+    try:
+        start = date(int(year), int(month), int(day))
+        end = date(int(end_year or year), int(end_month), int(end_day))
+    except ValueError:
+        return None
+    if start > end:
+        return None
+    return {"start": str(start), "end": str(end), "original": " ".join(cell.split()),
+            "page": page_number, "table": table_number, "row": row_number}
+
+
 def application_windows(rows: list[list[str | None]], page_number: int, table_number: int) -> list[dict]:
     if not rows:
         return []
@@ -239,14 +283,16 @@ def application_windows(rows: list[list[str | None]], page_number: int, table_nu
     for row_number, row in enumerate(rows, 1):
         if row and compact(row[0]) in APPLICATION_LABELS:
             for cell in row[1:]:
-                window = application_window(cell, page_number, table_number, row_number)
+                window = (application_window(cell, page_number, table_number, row_number)
+                          or date_window(cell, page_number, table_number, row_number))
                 if window:
                     windows.append(window)
                     break
     for column, header in enumerate(rows[0]):
         if compact(header) in APPLICATION_LABELS:
             for row_number, row in enumerate(rows[1:], 2):
-                window = application_window(row[column], page_number, table_number, row_number)
+                window = (application_window(row[column], page_number, table_number, row_number)
+                          or date_window(row[column], page_number, table_number, row_number))
                 if window:
                     windows.append(window)
                     break
@@ -311,6 +357,7 @@ def parse_pdf(raw: bytes) -> dict:
                 any(label in content for label in AREA_LABELS)
                 or ("임대보증금" in content and "월임대료" in content)
                 or ("접수" in content and re.search(r"\d{1,2}(?::\d{2}|시)", content))
+                or (any(label in content for label in APPLICATION_LABELS) and DATE_RANGE.search(content))
                 or ("모집단위" in content and "모집인원" in content)
             )
             if not relevant:
@@ -325,8 +372,17 @@ def parse_pdf(raw: bytes) -> dict:
                     table_money_scale=money_unit_above_table(blocks, table_top),
                     cells=[row.cells for row in table.rows],
                 )
+                if not areas and not prices:
+                    areas, prices = grouped_rents(rows, number, table_number, complex_above_table(blocks, table_top))
                 result["areas"].extend(areas)
                 result["rent_terms"].extend(prices)
                 result["application_windows"].extend(application_windows(rows, number, table_number))
                 result["supply_localities"].extend(supply_localities(rows, number))
+    # Prefer stated times for the same date range while keeping separate date-only schedules.
+    windows = result["application_windows"]
+    timed_days = {(window["start"][:10], window["end"][:10]) for window in windows if len(window["end"]) > 10}
+    result["application_windows"] = [
+        window for window in windows if len(window["end"]) > 10
+        or (window["start"], window["end"]) not in timed_days
+    ]
     return result

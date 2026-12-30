@@ -31,6 +31,9 @@ TILDE = r"\s*[~∼～]\s*"
 PERIOD = re.compile(rf"{DAY}\s*(?:{CLOCK})?{TILDE}(?:{DAY}\s*(?:{CLOCK})?|{CLOCK})")
 UNTIL = re.compile(rf"{TILDE}{CLOCK}")
 WEEKDAYS = "월화수목금토일"
+CHANNEL = re.compile(r"인터넷|방문|등기우편")
+CHANNEL_LIMIT = re.compile(r"불가|한하여|만 가능|소인|점심시간\s*제외")
+SEE_NOTICE = re.compile(r"공고문.{0,20}(?:참조|참고|확인)")
 
 
 class DetailLinks(HTMLParser):
@@ -218,6 +221,42 @@ def parse_schedule(lines: list[str]) -> dict:
     return {"windows": [{"scope": None, "start": main[0][0], "deadline": main[0][1]}], "note": note}
 
 
+def parse_details(lines: list[str]) -> dict:
+    """Quote who may apply, how many homes are offered and how to apply. What the page leaves out stays empty."""
+    body = lines[lines.index("상세 정보") + 1:] if "상세 정보" in lines else []
+    if "목록" in body:  # the button below the text; the page footer follows it
+        body = body[:body.index("목록")]
+    eligibility, supply, channels, notes = [], [], [], []
+    section = ""
+    for line in body:
+        text = BULLET.sub("", line)
+        label, _, value = (part.strip() for part in re.sub("：", ":", text).partition(":"))
+        if heading := bool(HEADING.match(line)):
+            section = label
+        if section == "신청자격":
+            quoted = value if heading else text
+            if quoted and "문의" not in label and not SEE_NOTICE.search(quoted):
+                eligibility.append(quoted)
+            continue
+        if re.fullmatch(r"공급\s*호수", label) and value:
+            supply.append(value)
+        if label == "신청방법" and value and len(value) <= 40:
+            channels.append(value)
+        if OTHER_DATES.search(section):
+            continue
+        if found := re.search(DAY, label):
+            label = label[:found.start()]
+        if (len(label) <= 20 and "불가" not in label and APPLICATION.search(label)
+                and not OTHER_DATES.search(label)):
+            channels.extend(CHANNEL.findall(label))
+        if (APPLICATION.search(section) and CHANNEL.search(text) and CHANNEL_LIMIT.search(text)
+                and len(text) <= 120):
+            notes.append(text.lstrip("→※ "))
+    supply = list(dict.fromkeys(supply))
+    return {"eligibility": eligibility, "supply": supply[0] if len(supply) == 1 else None,
+            "channels": list(dict.fromkeys(channels)), "channel_notes": list(dict.fromkeys(notes))}
+
+
 def load_schedules(data_dir: Path) -> dict:
     try:
         return json.loads((data_dir / SCHEDULE_FILE).read_text(encoding="utf-8"))
@@ -283,6 +322,7 @@ def collect_sh_schedules(
             schedule = {"windows": [], "note": "", "issue": str(error)}
         schedules[record.external_id] = {
             "title": title, "official_url": record.fields["url"], "checked_at": utc_timestamp(), **schedule,
+            "details": parse_details(lines),
             "evidence": {"official_url": address, "file": path, "sha256": digest, "pdf_page": None},
         }
         results.append((title, f"미확인 · {schedule['issue']}" if schedule["issue"] else ", ".join(
